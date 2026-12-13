@@ -31,6 +31,7 @@ import { StartScreen } from './components/StartScreen';
 import { Confetti } from './components/Confetti';
 import { ScorePopup } from './components/ScorePopup';
 import { LEVELS } from './game/levels';
+import { playClick } from './game/sound';
 import { BoosterType } from './game/types';
 
 export default function App() {
@@ -70,6 +71,16 @@ export default function App() {
   useEffect(() => {
     lastScoreRef.current = state.score;
   }, [state.score]);
+
+  // One click sound for every interface button; the board has its own effects
+  useEffect(() => {
+    const onClick = (e: MouseEvent) => {
+      const button = (e.target as Element | null)?.closest?.('button');
+      if (button && !button.closest('[data-cell]')) playClick();
+    };
+    document.addEventListener('click', onClick);
+    return () => document.removeEventListener('click', onClick);
+  }, []);
 
   // Announce a reshuffle so the board visibly changing never looks like a glitch
   useEffect(() => {

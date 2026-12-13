@@ -21,7 +21,10 @@ import {
 } from './logic';
 import { LEVELS } from './levels';
 import { GameProgress, loadProgress, saveProgress, clearProgress, todayKey } from './storage';
-import { playPop, playPowerUpCreated, playPowerUpActivate, playCombo, playWin, playLose } from './sound';
+import {
+  playPop, playNope, playLand, playPowerUpCreated, playPowerUpActivate, playPowerUpCombo, playCombo,
+  playFirework, playHammer, playBonus, playObstacles, playWin, playLose,
+} from './sound';
 import { hapticBlast, hapticCombo, hapticLose, hapticPowerUp, hapticWin } from './haptics';
 import { ACHIEVEMENTS, AchievementDef, findNewlyUnlocked } from './achievements';
 import { getDailyOffer, isClaimAvailable } from './dailyReward';
@@ -212,6 +215,7 @@ function gameReducer(state: GameState, action: Action): GameState {
       if (state.gameStatus !== 'playing' || state.animating || state.preLevel) return state;
       // extraMoves booster applies immediately (no cell tap needed)
       if (action.booster === 'extraMoves') {
+        playBonus();
         return { ...state, moves: state.moves + (action.extraMovesCount ?? 3), activeBooster: null };
       }
       // hammer & colorBomb need a cell tap — just arm them
@@ -223,6 +227,7 @@ function gameReducer(state: GameState, action: Action): GameState {
         );
         const positions = applyColorBomb(cleanBoard);
         if (positions.length === 0) return { ...state, activeBooster: null };
+        playPowerUpActivate('disco');
 
         const blast = resolveBlast(cleanBoard, positions, blastGoals(state));
         const finalTargets = applyColors(state.targets, blast.removed);
@@ -284,6 +289,7 @@ function gameReducer(state: GameState, action: Action): GameState {
         const cleanBoard = state.board.map(r =>
           r.map(c => ({ ...c, exploding: false, new: false, fallDistance: undefined }))
         );
+        playHammer();
         const { positions } = chainBlasts(cleanBoard, [[row, col]], []);
         const blast = resolveBlast(cleanBoard, positions, blastGoals(state));
         const finalTargets = applyColors(state.targets, blast.removed);
@@ -338,8 +344,7 @@ function gameReducer(state: GameState, action: Action): GameState {
           scoreGain = positions.length * 130;
           combo = state.combo + 2;
           combosTriggeredCount = 1;
-          playPowerUpActivate('disco');
-          playCombo(combo);
+          playPowerUpCombo();
           hapticCombo();
         } else {
           scoreGain = positions.length * { rocket: 50, bomb: 75, disco: 100 }[cell.type];
@@ -349,7 +354,10 @@ function gameReducer(state: GameState, action: Action): GameState {
         }
       } else {
         const group = findGroup(cleanBoard, row, col);
-        if (group.length < 2) return state;
+        if (group.length < 2) {
+          playNope();
+          return state;
+        }
 
         powerUpType = getPowerUpForGroup(group.length);
         positions = group;
@@ -358,6 +366,7 @@ function gameReducer(state: GameState, action: Action): GameState {
 
         if (powerUpType !== 'normal') {
           powerUpColor = cell.color as CellColor;
+          playPop(positions.length);
           playPowerUpCreated(powerUpType as 'rocket' | 'bomb' | 'disco');
           hapticPowerUp();
         } else {
@@ -485,6 +494,22 @@ export function useGame() {
   useEffect(() => {
     if (state.combo >= 2) playCombo(state.combo);
   }, [state.combo]);
+
+  useEffect(() => {
+    if (state.shots.length) playFirework(state.shots.length, SHOT_FLIGHT_MS);
+  }, [state.shots]);
+
+  useEffect(() => {
+    const d = state.statsDelta;
+    if (d) playObstacles({ crate: d.cratesDestroyed, ice: d.iceBroken, balloon: d.balloonsPopped, duck: d.ducksRescued });
+  }, [state.statsDelta]);
+
+  // The board has just been let go: blocks land a moment later
+  const wasAnimating = useRef(false);
+  useEffect(() => {
+    if (wasAnimating.current && !state.animating && state.gameStatus === 'playing') playLand();
+    wasAnimating.current = state.animating;
+  }, [state.animating, state.gameStatus]);
 
   // Save progress when a level is won
   useEffect(() => {
