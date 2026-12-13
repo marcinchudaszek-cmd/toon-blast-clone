@@ -8,6 +8,10 @@ na Androida przez Capacitor.
 
 - Stuknij grupę 2+ klocków tego samego koloru, żeby je zbić
 - 4 klocki → 🚀 rakieta · 5 → 💣 bomba · 7+ → 🪩 kula disco
+- Symbol na klockach pokazuje, jaki power-up da grupa; power-up powstaje
+  w **stukniętym polu** i spada razem z planszą
+- Kula disco zbiera klocki **swojego koloru** (gdy go już nie ma — najczęstszego)
+- **Reakcja łańcuchowa**: power-up trafiony wybuchem też odpala
 - Dwa power-upy obok siebie tworzą **mega combo** (np. rakieta + rakieta czyści
   oba wiersze i obie kolumny, disco + disco całą planszę)
 - Przeszkody: skrzynie (kruszą się od sąsiedztwa), lód (topnieje od sąsiedztwa)
@@ -40,6 +44,7 @@ poziomu tak, żeby zmierzony win-rate bota trafiał w zaplanowaną krzywą — o
 na starcie do ~40% w finale, z rytmem: co 10. poziom oddech, co 25. boss.
 
 ```bash
+npm test                                # testy zasad power-upów
 npm run levels:generate                 # przelicza cały src/game/levels.ts
 npm run levels:generate -- --only=42    # podgląd pojedynczego poziomu
 npm run levels:generate -- --only=42 --write   # naprawa jednego poziomu

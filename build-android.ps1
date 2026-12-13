@@ -4,7 +4,7 @@
 $ErrorActionPreference = "Stop"
 
 $ProjectRoot  = $PSScriptRoot
-$JAVA_HOME    = "C:\Program Files\Eclipse Adoptium\jdk-21.0.11.10-hotspot"
+$JAVA_HOME    = (Get-ChildItem "C:\Program Files\Eclipse Adoptium" -Directory -Filter "jdk-21*" | Sort-Object Name | Select-Object -Last 1).FullName
 $ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
 
 Write-Host ""

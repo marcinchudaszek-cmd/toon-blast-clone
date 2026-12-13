@@ -1,5 +1,5 @@
 import React from 'react';
-import { Cell } from '../game/types';
+import { Cell, CellType } from '../game/types';
 import { POWERUP_ICONS, RocketIcon, SparkleIcon } from './icons/PowerUpIcons';
 import { CrateIcon } from './icons/CrateIcon';
 import { StoneIcon } from './icons/StoneIcon';
@@ -7,6 +7,8 @@ import { StoneIcon } from './icons/StoneIcon';
 interface GameCellProps {
   cell: Cell;
   size: number;
+  /** Power-up this block's group would create when tapped. */
+  makes?: CellType;
   onClick: () => void;
 }
 
@@ -69,7 +71,7 @@ const POWERUP_CONFIG: Record<string, { extraClass: string; glowColor: string }> 
   },
 };
 
-export const GameCell: React.FC<GameCellProps> = ({ cell, size, onClick }) => {
+export const GameCell: React.FC<GameCellProps> = ({ cell, size, makes, onClick }) => {
   // Empty, non-exploding placeholder
   if (cell.type === 'empty' && !cell.exploding) {
     return (
@@ -183,6 +185,7 @@ export const GameCell: React.FC<GameCellProps> = ({ cell, size, onClick }) => {
   // Always resolvable so it can be used as a JSX component; only rendered when
   // the cell actually is a power-up.
   const PowerUpArt = POWERUP_ICONS[cell.type] ?? RocketIcon;
+  const MakesArt = makes ? POWERUP_ICONS[makes] : null;
   const iconSize = size * 0.72;
   const sparkleSize = Math.max(9, size * 0.26);
 
@@ -256,11 +259,18 @@ export const GameCell: React.FC<GameCellProps> = ({ cell, size, onClick }) => {
             className="absolute inset-2 rounded-lg bg-white/10"
             style={{ boxShadow: 'inset 0 2px 4px rgba(0,0,0,0.2)' }}
           />
-          {/* Eyes/face */}
-          <div className="relative z-10 flex gap-1">
-            <div className={`w-2 h-2 rounded-full ${colors.light} shadow-inner`} />
-            <div className={`w-2 h-2 rounded-full ${colors.light} shadow-inner`} />
-          </div>
+          {MakesArt ? (
+            /* Embossed symbol of the power-up this group makes */
+            <div className="relative z-10 pointer-events-none" style={{ filter: 'grayscale(1) brightness(1.7)', opacity: 0.8 }}>
+              <MakesArt size={size * 0.56} />
+            </div>
+          ) : (
+            /* Eyes/face */
+            <div className="relative z-10 flex gap-1">
+              <div className={`w-2 h-2 rounded-full ${colors.light} shadow-inner`} />
+              <div className={`w-2 h-2 rounded-full ${colors.light} shadow-inner`} />
+            </div>
+          )}
         </>
       )}
     </button>

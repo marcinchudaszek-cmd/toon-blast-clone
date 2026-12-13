@@ -14,12 +14,9 @@ import {
   createBoard,
   findGroup,
   getPowerUpForGroup,
-  applyRocket,
-  applyBomb,
-  applyDisco,
-  applyCombo,
+  firePowerUp,
+  isPowerUp,
   countByColor,
-  createPowerUpCell,
   hasValidMoves,
   resolveBlast,
   applyObjectives,
@@ -40,9 +37,6 @@ export function setSeed(seed: number): void {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
-
-const POWER_UPS: CellType[] = ['rocket', 'bomb', 'disco'];
-const isPowerUp = (t: CellType) => POWER_UPS.includes(t);
 
 interface Candidate {
   positions: [number, number][];
@@ -231,21 +225,7 @@ export function playLevel(config: LevelConfig, opts: PlayOptions = {}): PlayResu
         const type = board[r][c].type;
         if (!isPowerUp(type)) continue;
 
-        let comboed = false;
-        for (const [dr, dc] of [[1, 0], [0, 1]] as const) {
-          const nr = r + dr;
-          const nc = c + dc;
-          const neighbor = board[nr]?.[nc];
-          if (!neighbor || !isPowerUp(neighbor.type)) continue;
-          cands.push({ positions: applyCombo(board, r, c, type, nr, nc, neighbor.type), value: 0 });
-          comboed = true;
-        }
-        if (comboed) continue;
-
-        const positions =
-          type === 'rocket' ? applyRocket(board, r, c)
-          : type === 'bomb' ? applyBomb(board, r, c)
-          : applyDisco(board, r, c);
+        const { positions } = firePowerUp(board, r, c);
         cands.push({ positions, value: 0 });
       }
     }
@@ -258,8 +238,8 @@ export function playLevel(config: LevelConfig, opts: PlayOptions = {}): PlayResu
         value: 0,
         spawn: spawnType !== 'normal'
           ? {
-              // The game spawns the power-up on the lowest row of the group.
-              row: [...group].sort((a, b) => b[0] - a[0])[0][0],
+              // The power-up appears on the tapped cell; the bot taps the first one.
+              row: group[0][0],
               col: group[0][1],
               color: head.color as CellColor,
               type: spawnType,
@@ -281,15 +261,9 @@ export function playLevel(config: LevelConfig, opts: PlayOptions = {}): PlayResu
     }
 
     const removed = countByColor(board, best.positions);
-    const blast = resolveBlast(board, best.positions);
+    const blast = resolveBlast(board, best.positions, best.spawn);
     const next = blast.final;
     objectives = applyObjectives(objectives, blast.hits);
-    if (best.spawn) {
-      const row = Math.min(best.spawn.row, next.length - 1);
-      if (next[row][best.spawn.col].type === 'normal') {
-        next[row][best.spawn.col] = createPowerUpCell(row, best.spawn.col, best.spawn.color, best.spawn.type);
-      }
-    }
     board = next;
 
     for (const [color, n] of Object.entries(removed)) {

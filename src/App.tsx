@@ -107,7 +107,7 @@ export default function App() {
       },
       {
         title: 'Buduj power-upy',
-        body: 'Grupa 4 klocków tworzy rakietę, 5 — bombę, a 7 lub więcej — kulę disco. Dwa power-upy obok siebie dają mega wybuch.',
+        body: 'Grupa 4 klocków tworzy rakietę, 5 — bombę, a 7 lub więcej — kulę disco. Symbol na klockach pokazuje, co powstanie w stukniętym miejscu. Dwa power-upy obok siebie dają mega wybuch!',
       },
       {
         title: 'Masz boostery',

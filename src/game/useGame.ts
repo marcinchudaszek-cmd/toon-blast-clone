@@ -5,11 +5,11 @@ import {
   findGroup,
   getPowerUpForGroup,
   applyRocket,
-  applyBomb,
-  applyDisco,
-  applyCombo,
+  applyColorBomb,
+  firePowerUp,
+  chainBlasts,
+  isPowerUp,
   countByColor,
-  createPowerUpCell,
   calculateStars,
   hasValidMoves,
   shuffleBoard,
@@ -209,7 +209,7 @@ function gameReducer(state: GameState, action: Action): GameState {
         const cleanBoard = state.board.map(r =>
           r.map(c => ({ ...c, exploding: false, new: false, fallDistance: undefined }))
         );
-        const positions = applyDisco(cleanBoard, 0, 0);
+        const positions = applyColorBomb(cleanBoard);
         if (positions.length === 0) return { ...state, activeBooster: null };
 
         const removed = countByColor(state.board, positions);
@@ -273,7 +273,7 @@ function gameReducer(state: GameState, action: Action): GameState {
         const cleanBoard = state.board.map(r =>
           r.map(c => ({ ...c, exploding: false, new: false, fallDistance: undefined }))
         );
-        const positions: [number, number][] = [[row, col]];
+        const { positions } = chainBlasts(cleanBoard, [[row, col]], []);
         const removed = countByColor(state.board, positions);
         const blast = resolveBlast(cleanBoard, positions);
         const finalTargets = applyColors(state.targets, removed);
@@ -315,59 +315,28 @@ function gameReducer(state: GameState, action: Action): GameState {
       let positions: [number, number][] = [];
       let scoreGain = 0;
       let combo = 0;
-      let powerUpCol = col;
-      let powerUpRow = row;
       let powerUpColor: CellColor | null = null;
       let powerUpType = getPowerUpForGroup(0);
       let powerUpsActivatedCount = 0;
       let combosTriggeredCount = 0;
 
-      const isPowerUpType = (t: CellType) => t === 'rocket' || t === 'bomb' || t === 'disco';
-
-      // ── Power-up combo: tapping a special next to another special triggers a mega effect ──
-      let comboPartner: { row: number; col: number; type: 'rocket' | 'bomb' | 'disco' } | null = null;
-      if (isPowerUpType(cell.type)) {
-        for (const [dr, dc] of [[-1, 0], [1, 0], [0, -1], [0, 1]] as const) {
-          const nr = row + dr;
-          const nc = col + dc;
-          const neighbor = cleanBoard[nr]?.[nc];
-          if (neighbor && isPowerUpType(neighbor.type)) {
-            comboPartner = { row: nr, col: nc, type: neighbor.type as 'rocket' | 'bomb' | 'disco' };
-            break;
-          }
+      if (isPowerUp(cell.type)) {
+        const fired = firePowerUp(cleanBoard, row, col);
+        positions = fired.positions;
+        powerUpsActivatedCount = fired.activated;
+        if (fired.combo) {
+          scoreGain = positions.length * 130;
+          combo = state.combo + 2;
+          combosTriggeredCount = 1;
+          playPowerUpActivate('disco');
+          playCombo(combo);
+          hapticCombo();
+        } else {
+          scoreGain = positions.length * { rocket: 50, bomb: 75, disco: 100 }[cell.type];
+          combo = state.combo + 1;
+          playPowerUpActivate(cell.type);
+          hapticPowerUp();
         }
-      }
-
-      if (comboPartner) {
-        positions = applyCombo(cleanBoard, row, col, cell.type, comboPartner.row, comboPartner.col, comboPartner.type);
-        scoreGain = positions.length * 130;
-        combo = state.combo + 2;
-        powerUpsActivatedCount = 2;
-        combosTriggeredCount = 1;
-        playPowerUpActivate('disco');
-        playCombo(combo);
-        hapticCombo();
-      } else if (cell.type === 'rocket') {
-        positions = applyRocket(cleanBoard, row, col);
-        scoreGain = positions.length * 50;
-        combo = state.combo + 1;
-        powerUpsActivatedCount = 1;
-        playPowerUpActivate('rocket');
-        hapticPowerUp();
-      } else if (cell.type === 'bomb') {
-        positions = applyBomb(cleanBoard, row, col);
-        scoreGain = positions.length * 75;
-        combo = state.combo + 1;
-        powerUpsActivatedCount = 1;
-        playPowerUpActivate('bomb');
-        hapticPowerUp();
-      } else if (cell.type === 'disco') {
-        positions = applyDisco(cleanBoard, row, col);
-        scoreGain = positions.length * 100;
-        combo = state.combo + 1;
-        powerUpsActivatedCount = 1;
-        playPowerUpActivate('disco');
-        hapticPowerUp();
       } else {
         const group = findGroup(cleanBoard, row, col);
         if (group.length < 2) return state;
@@ -379,8 +348,6 @@ function gameReducer(state: GameState, action: Action): GameState {
 
         if (powerUpType !== 'normal') {
           powerUpColor = cell.color as CellColor;
-          powerUpCol = col;
-          powerUpRow = [...group].sort((a, b) => b[0] - a[0])[0][0];
           playPowerUpCreated(powerUpType as 'rocket' | 'bomb' | 'disco');
           hapticPowerUp();
         } else {
@@ -390,17 +357,9 @@ function gameReducer(state: GameState, action: Action): GameState {
       }
 
       const removed = countByColor(state.board, positions);
-      const blast = resolveBlast(cleanBoard, positions);
+      const blast = resolveBlast(cleanBoard, positions,
+        powerUpColor ? { row, col, color: powerUpColor, type: powerUpType } : undefined);
       scoreGain += obstaclePoints(blast.hits);
-
-      const finalBoard = blast.final;
-      if (powerUpType !== 'normal' && powerUpColor) {
-        const puRow = Math.min(powerUpRow, finalBoard.length - 1);
-        // never overwrite a duck or an obstacle that fell into that spot
-        if (finalBoard[puRow][powerUpCol].type === 'normal') {
-          finalBoard[puRow][powerUpCol] = createPowerUpCell(puRow, powerUpCol, powerUpColor, powerUpType);
-        }
-      }
 
       const finalTargets = applyColors(state.targets, removed);
       const finalObjectives = applyObjectives(state.objectives, blast.hits);
@@ -408,7 +367,7 @@ function gameReducer(state: GameState, action: Action): GameState {
       const end = endOfMove(goalsMet(finalTargets, finalObjectives), finalMoves);
 
       const pending: PendingState = {
-        board: finalBoard,
+        board: blast.final,
         score: state.score + scoreGain,
         moves: finalMoves,
         targets: finalTargets,
@@ -458,7 +417,7 @@ function gameReducer(state: GameState, action: Action): GameState {
         return { ...state, board: cleanBoard, score: score + moves * FINALE_POINTS_PER_MOVE, moves: 0, gameStatus: 'won' };
       }
       const [row, col] = candidates[Math.floor(Math.random() * candidates.length)];
-      const positions = applyRocket(cleanBoard, row, col);
+      const { positions } = chainBlasts(cleanBoard, applyRocket(cleanBoard, row, col), []);
       const blast = resolveBlast(cleanBoard, positions);
       const gain = FINALE_POINTS_PER_MOVE + positions.length * 10 + obstaclePoints(blast.hits);
       playPowerUpActivate('rocket');

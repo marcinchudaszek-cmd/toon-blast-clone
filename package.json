@@ -11,6 +11,7 @@
     "cap:sync": "vite build --mode android && npx cap sync android",
     "cap:open": "npx cap open android",
     "preview": "vite preview",
+    "test": "node scripts/run.mjs scripts/test-rules.ts",
     "levels:generate": "node scripts/run.mjs scripts/generate-levels.ts",
     "levels:validate": "node scripts/run.mjs scripts/validate-levels.ts"
   },

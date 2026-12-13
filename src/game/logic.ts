@@ -301,8 +301,8 @@ function uniquePositions(positions: [number, number][]): [number, number][] {
 //   rocket + rocket -> clears both rows AND both columns (huge cross)
 //   rocket + bomb   -> "laser net": 3 rows + 3 columns wiped around both cells
 //   bomb + bomb     -> double-radius explosion spanning both centers
-//   disco + rocket  -> every cell of the most common color becomes a rocket and fires
-//   disco + bomb    -> every cell of the most common color becomes a bomb and detonates
+//   disco + rocket  -> every cell of the ball's color becomes a rocket and fires
+//   disco + bomb    -> every cell of the ball's color becomes a bomb and detonates
 //   disco + disco   -> clears the entire board
 export function applyCombo(
   board: Cell[][],
@@ -320,12 +320,8 @@ export function applyCombo(
 
   if (type1 === 'disco' || type2 === 'disco') {
     const otherType = type1 === 'disco' ? type2 : type1;
-    const colorCount: Record<string, number> = {};
-    board.forEach(row => row.forEach(cell => {
-      if (cell.color && cell.type === 'normal') colorCount[cell.color] = (colorCount[cell.color] || 0) + 1;
-    }));
-    const mostCommon = Object.entries(colorCount).sort((a, b) => b[1] - a[1])[0]?.[0] as CellColor | undefined;
-    const targets = mostCommon ? getCellsByColor(board, mostCommon) : [];
+    const [dr, dc] = posOf('disco');
+    const targets = discoTargets(board, board[dr][dc].color);
     const positions: [number, number][] = [...base, ...targets];
     targets.forEach(([r, c]) => {
       if (otherType === 'rocket') positions.push(...getRow(board, r), ...getCol(board, c));
@@ -363,18 +359,89 @@ export function applyCombo(
   ]);
 }
 
-// Apply disco ball effect
-export function applyDisco(board: Cell[][], _row: number, _col: number): [number, number][] {
-  // Find most common color
+/** The most common color among plain cells, or undefined on a board without any. */
+function mostCommonColor(board: Cell[][]): CellColor | undefined {
   const colorCount: Record<string, number> = {};
-  board.forEach(r => r.forEach(cell => {
-    if (cell.color && cell.type === 'normal') {
-      colorCount[cell.color] = (colorCount[cell.color] || 0) + 1;
-    }
+  board.forEach(row => row.forEach(cell => {
+    if (cell.color && cell.type === 'normal') colorCount[cell.color] = (colorCount[cell.color] || 0) + 1;
   }));
-  const mostCommon = Object.entries(colorCount).sort((a, b) => b[1] - a[1])[0]?.[0] as CellColor;
-  if (!mostCommon) return [];
-  return getCellsByColor(board, mostCommon);
+  return Object.entries(colorCount).sort((a, b) => b[1] - a[1])[0]?.[0] as CellColor | undefined;
+}
+
+/**
+ * Blocks a disco ball of `color` goes after: plain and frozen ones only, so it
+ * never spends other power-ups. A ball whose color has left the board falls back
+ * to the most common color rather than fizzling.
+ */
+function discoTargets(board: Cell[][], color: CellColor | null): [number, number][] {
+  const pick = (wanted: CellColor) =>
+    getCellsByColor(board, wanted).filter(([r, c]) => board[r][c].type === 'normal' || board[r][c].type === 'ice');
+  const own = color ? pick(color) : [];
+  if (own.length) return own;
+  const common = mostCommonColor(board);
+  return common ? pick(common) : [];
+}
+
+/** Disco ball: clears every block of the ball's own color (and the ball itself). */
+export function applyDisco(board: Cell[][], row: number, col: number): [number, number][] {
+  return [[row, col], ...discoTargets(board, board[row][col].color)];
+}
+
+/** Color-bomb booster: clears the most common color on the board. */
+export function applyColorBomb(board: Cell[][]): [number, number][] {
+  return discoTargets(board, null);
+}
+
+export const isPowerUp = (t: CellType): t is 'rocket' | 'bomb' | 'disco' =>
+  t === 'rocket' || t === 'bomb' || t === 'disco';
+
+/**
+ * Chain reaction: power-ups caught in a blast go off too, and can set off more.
+ * `origins` are the ones already fired by the player, whose effect is in `positions`.
+ */
+export function chainBlasts(
+  board: Cell[][], positions: [number, number][], origins: [number, number][],
+): { positions: [number, number][]; triggered: number } {
+  const fired = new Set(origins.map(([r, c]) => `${r},${c}`));
+  const out = uniquePositions(positions);
+  const seen = new Set(out.map(([r, c]) => `${r},${c}`));
+  let triggered = 0;
+  // `out` grows while we walk it, which is what carries the chain on
+  for (let i = 0; i < out.length; i++) {
+    const [r, c] = out[i];
+    const type = board[r][c].type;
+    if (!isPowerUp(type) || fired.has(`${r},${c}`)) continue;
+    fired.add(`${r},${c}`);
+    triggered++;
+    const blast = type === 'rocket' ? applyRocket(board, r, c) : type === 'bomb' ? applyBomb(board, r, c) : applyDisco(board, r, c);
+    for (const [br, bc] of blast) {
+      const key = `${br},${bc}`;
+      if (!seen.has(key)) { seen.add(key); out.push([br, bc]); }
+    }
+  }
+  return { positions: out, triggered };
+}
+
+/** Everything that happens when the player taps the power-up at (row, col). */
+export function firePowerUp(board: Cell[][], row: number, col: number): {
+  positions: [number, number][]; combo: boolean; activated: number;
+} {
+  const type = board[row][col].type;
+  // Several neighbours: pair up with the strongest, not whichever comes first
+  const strength: Partial<Record<CellType, number>> = { rocket: 1, bomb: 2, disco: 3 };
+  let partner: [number, number] | null = null;
+  for (const [dr, dc] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+    const n = board[row + dr]?.[col + dc];
+    if (!n || !isPowerUp(n.type)) continue;
+    if (!partner || strength[n.type]! > strength[board[partner[0]][partner[1]].type]!) partner = [row + dr, col + dc];
+  }
+  const base = partner
+    ? applyCombo(board, row, col, type, partner[0], partner[1], board[partner[0]][partner[1]].type)
+    : type === 'rocket' ? applyRocket(board, row, col)
+    : type === 'bomb' ? applyBomb(board, row, col)
+    : applyDisco(board, row, col);
+  const chain = chainBlasts(board, base, partner ? [[row, col], partner] : [[row, col]]);
+  return { positions: chain.positions, combo: !!partner, activated: (partner ? 2 : 1) + chain.triggered };
 }
 
 // Damage crates adjacent to cleared positions; returns updated board + list of destroyed crate positions
@@ -694,7 +761,12 @@ export interface BlastHits { crate: number; ice: number; balloon: number; duck: 
  * the board fall and rescue ducks. `exploding` is the board to animate,
  * `final` the settled one.
  */
-export function resolveBlast(clean: Cell[][], positions: [number, number][]): {
+export function resolveBlast(
+  clean: Cell[][],
+  positions: [number, number][],
+  /** Power-up earned by the move: it takes the tapped cell's place and falls with the board. */
+  spawn?: { row: number; col: number; color: CellColor; type: CellType },
+): {
   exploding: Cell[][]; final: Cell[][]; hits: BlastHits;
 } {
   const direct = {
@@ -707,6 +779,7 @@ export function resolveBlast(clean: Cell[][], positions: [number, number][]): {
   const dc = damageCrates(b, positions); b = dc.board;
   const di = damageIce(b, positions); b = di.board;
   const db = damageBalloons(b, positions); b = db.board;
+  if (spawn) b[spawn.row][spawn.col] = createPowerUpCell(spawn.row, spawn.col, spawn.color, spawn.type);
   const settled = collectDucks(applyGravity(b));
   return {
     exploding: b,

@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
-import { Cell } from '../game/types';
+import React, { useMemo, useState } from 'react';
+import { Cell, CellType } from '../game/types';
 import { GameCell } from './GameCell';
-import { findGroup, DUCK_WATER_ROWS } from '../game/logic';
+import { findGroup, getPowerUpForGroup, DUCK_WATER_ROWS } from '../game/logic';
 
 interface GameBoardProps {
   board: Cell[][];
@@ -35,6 +35,22 @@ export const GameBoard: React.FC<GameBoardProps> = ({ board, onCellClick, animat
 
   const rows = board.length;
   const cols = board[0]?.length ?? 0;
+
+  // Which power-up each block's group would make, drawn on the blocks themselves
+  const makes = useMemo(() => {
+    const out = new Map<string, CellType>();
+    const seen = new Set<string>();
+    board.forEach((row, r) => row.forEach((cell, c) => {
+      if (cell.type !== 'normal' || seen.has(`${r},${c}`)) return;
+      const group = findGroup(board, r, c);
+      const type = getPowerUpForGroup(group.length);
+      group.forEach(([gr, gc]) => {
+        seen.add(`${gr},${gc}`);
+        if (type !== 'normal') out.set(`${gr},${gc}`, type);
+      });
+    }));
+    return out;
+  }, [board]);
 
   const CELL_SIZE = calcCellSize(rows, cols);
 
@@ -117,6 +133,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({ board, onCellClick, animat
                 <GameCell
                   cell={cell}
                   size={CELL_SIZE}
+                  makes={makes.get(key)}
                   onClick={() => !animating && onCellClick(r, c)}
                 />
               </div>
