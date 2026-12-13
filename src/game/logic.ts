@@ -1,4 +1,4 @@
-import { Cell, CellColor, CellType, Objectives, ObjectiveKind } from './types';
+import { Cell, CellColor, CellType, Objectives, ObjectiveKind, Shot } from './types';
 
 const COLORS: CellColor[] = ['red', 'blue', 'green', 'yellow', 'purple', 'orange'];
 
@@ -59,6 +59,11 @@ export function createBalloon(row: number, col: number): Cell {
   return { id: genId(), color: null, type: 'balloon', row, col };
 }
 
+/** Firework: colorless, falls with the board; a blast next to it (or on it) launches its missiles. */
+export function createFirework(row: number, col: number): Cell {
+  return { id: genId(), color: null, type: 'firework', row, col };
+}
+
 /**
  * Duck: colorless and indestructible — blasts pass it by. It falls as the board
  * clears beneath it and is rescued when it reaches the bottom row.
@@ -68,7 +73,7 @@ export function createDuck(row: number, col: number): Cell {
 }
 
 export function createBoard(
-  rows: number, cols: number, crateCount = 0, iceCount = 0, stoneCount = 0, balloonCount = 0, duckCount = 0,
+  rows: number, cols: number, crateCount = 0, iceCount = 0, stoneCount = 0, balloonCount = 0, duckCount = 0, fireworkCount = 0,
 ): Cell[][] {
   const board = Array.from({ length: rows }, (_, r) =>
     Array.from({ length: cols }, (_, c) => createCell(r, c))
@@ -150,6 +155,16 @@ export function createBoard(
     }
     const startRow = Math.floor(rows / 3);
     order.slice(0, Math.min(duckCount, cols)).forEach(c => { board[startRow][c] = createDuck(startRow, c); });
+  }
+
+  if (fireworkCount > 0) {
+    const cand: [number, number][] = [];
+    board.forEach((row, r) => row.forEach((cell, c) => { if (cell.type === 'normal') cand.push([r, c]); }));
+    for (let i = cand.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [cand[i], cand[j]] = [cand[j], cand[i]];
+    }
+    cand.slice(0, fireworkCount).forEach(([r, c]) => { board[r][c] = createFirework(r, c); });
   }
 
   return board;
@@ -755,43 +770,129 @@ export function collectDucks(board: Cell[][]): { board: Cell[][]; collected: num
 
 export interface BlastHits { crate: number; ice: number; balloon: number; duck: number; stone: number }
 
+/** What fireworks aim at, and how many of them the level keeps in play. */
+export interface BlastGoals {
+  targets: Partial<Record<CellColor, number>>;
+  objectives: Objectives;
+  fireworks?: number;
+}
+
+/** Missiles each firework launches. */
+export const FIREWORK_SHOTS = 3;
+/** Chance that a block dropping in is a firework, while the level is short of them. */
+const FIREWORK_REFILL = 0.12;
+
+/** Fireworks set off by clearing `positions`: the ones hit and the ones next to a cleared cell. */
+export function fireworksLit(board: Cell[][], positions: [number, number][]): [number, number][] {
+  const around: [number, number][] = positions.flatMap(([r, c]) =>
+    [[r, c], [r - 1, c], [r + 1, c], [r, c - 1], [r, c + 1]] as [number, number][]);
+  return uniquePositions(around).filter(([r, c]) => board[r]?.[c]?.type === 'firework');
+}
+
+/**
+ * Picks a distinct target for every missile, most useful first: obstacles the
+ * level still asks for, blocks holding a duck up, blocks of the color that is
+ * furthest behind, then leftover blockers and finally any block. Power-ups,
+ * ducks and other fireworks are never targeted. `need` is what is left to do
+ * once the blast itself has been counted.
+ */
+function aimFireworks(board: Cell[][], lit: [number, number][], need: BlastGoals): Shot[] {
+  const pool: [number, number][] = [];
+  board.forEach((row, r) => row.forEach((cell, c) => {
+    if (['normal', 'crate', 'ice', 'balloon', 'stone'].includes(cell.type)) pool.push([r, c]);
+  }));
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  const targets = { ...need.targets };
+  const objectives = { ...need.objectives };
+  const duckAbove = (r: number, c: number) => board.slice(0, r).some(row => row[c].type === 'duck');
+
+  const shots: Shot[] = [];
+  for (const from of lit) {
+    for (let n = 0; n < FIREWORK_SHOTS && pool.length; n++) {
+      let best = 0;
+      let bestValue = -1;
+      pool.forEach(([r, c], i) => {
+        const cell = board[r][c];
+        const kind = cell.type as ObjectiveKind;
+        const value =
+          cell.type !== 'normal' && (objectives[kind] ?? 0) > 0 ? 1e9
+          : (objectives.duck ?? 0) > 0 && duckAbove(r, c) ? 1e8
+          : cell.color && (targets[cell.color] ?? 0) > 0 ? 1000 + targets[cell.color]!
+          : cell.type !== 'normal' ? 1 : 0;
+        if (value > bestValue) { best = i; bestValue = value; }
+      });
+      const [to] = pool.splice(best, 1);
+      const hit = board[to[0]][to[1]];
+      const kind = hit.type as ObjectiveKind;
+      if (objectives[kind]) objectives[kind]!--;
+      if (hit.color && targets[hit.color]) targets[hit.color]!--;
+      shots.push({ from, to });
+    }
+  }
+  return shots;
+}
+
 /**
  * One move's worth of board resolution, shared by the game and the balancing
- * bot: remove the blasted cells, damage crates/ice/balloons around them, let
- * the board fall and rescue ducks. `exploding` is the board to animate,
- * `final` the settled one.
+ * bot: remove the blasted cells, damage crates/ice/balloons around them, fire
+ * the fireworks that were set off, let the board fall and rescue ducks.
+ * `exploding` is the board to animate (missile targets still standing),
+ * `final` the settled one; `removed` counts every color cleared.
  */
 export function resolveBlast(
   clean: Cell[][],
   positions: [number, number][],
+  goals: BlastGoals,
   /** Power-up earned by the move: it takes the tapped cell's place and falls with the board. */
   spawn?: { row: number; col: number; color: CellColor; type: CellType },
 ): {
   exploding: Cell[][]; final: Cell[][]; hits: BlastHits;
+  removed: Partial<Record<CellColor, number>>; shots: Shot[];
 } {
-  const direct = {
-    crate: countTypeHit(clean, positions, 'crate'),
-    ice: countTypeHit(clean, positions, 'ice'),
-    balloon: countTypeHit(clean, positions, 'balloon'),
-    stone: countStonesHit(clean, positions),
-  };
-  let b = removeCells(clean, positions);
+  const lit = fireworksLit(clean, positions);
+  let b = removeCells(clean, [...positions, ...lit]);
   const dc = damageCrates(b, positions); b = dc.board;
   const di = damageIce(b, positions); b = di.board;
   const db = damageBalloons(b, positions); b = db.board;
-  if (spawn) b[spawn.row][spawn.col] = createPowerUpCell(spawn.row, spawn.col, spawn.color, spawn.type);
-  const settled = collectDucks(applyGravity(b));
-  return {
-    exploding: b,
-    final: settled.board,
-    hits: {
-      crate: direct.crate + dc.destroyed.length,
-      ice: direct.ice + di.broken.length,
-      balloon: direct.balloon + db.popped.length,
-      duck: settled.collected,
-      stone: direct.stone,
-    },
+  const hits: BlastHits = {
+    crate: countTypeHit(clean, positions, 'crate') + dc.destroyed.length,
+    ice: countTypeHit(clean, positions, 'ice') + di.broken.length,
+    balloon: countTypeHit(clean, positions, 'balloon') + db.popped.length,
+    duck: 0,
+    stone: countStonesHit(clean, positions),
   };
+  const removed = countByColor(clean, positions);
+  if (spawn) b[spawn.row][spawn.col] = createPowerUpCell(spawn.row, spawn.col, spawn.color, spawn.type);
+  const exploding = b;
+
+  let shots: Shot[] = [];
+  if (lit.length) {
+    const left = { ...goals.targets };
+    (Object.keys(left) as CellColor[]).forEach(k => { left[k] = Math.max(0, (left[k] ?? 0) - (removed[k] ?? 0)); });
+    shots = aimFireworks(b, lit, { targets: left, objectives: applyObjectives(goals.objectives, hits) });
+    const landed = shots.map(s => s.to);
+    (['crate', 'ice', 'balloon', 'stone'] as const).forEach(k => { hits[k] += countTypeHit(b, landed, k); });
+    Object.entries(countByColor(b, landed)).forEach(([color, n]) => {
+      removed[color as CellColor] = (removed[color as CellColor] ?? 0) + n;
+    });
+    b = removeCells(b, landed);
+  }
+
+  const settled = collectDucks(applyGravity(b));
+  hits.duck = settled.collected;
+  const final = settled.board;
+  let missing = (goals.fireworks ?? 0) - final.flat().filter(c => c.type === 'firework').length;
+  if (missing > 0) {
+    final.forEach((row, r) => row.forEach((cell, c) => {
+      if (missing <= 0 || !cell.new || cell.type !== 'normal' || Math.random() >= FIREWORK_REFILL) return;
+      final[r][c] = { ...createFirework(r, c), new: true, fallDistance: cell.fallDistance };
+      missing--;
+    }));
+  }
+  return { exploding, final, hits, removed, shots };
 }
 
 /** Counts this move's hits off the remaining obstacle goals. */

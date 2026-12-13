@@ -301,6 +301,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
           <li>🚀 4 klocki → rakieta &nbsp;💣 5 → bomba &nbsp;🪩 7+ → disco</li>
           <li>🏆 Wykonaj cele, zanim skończą się ruchy!</li>
           <li>🎈 Balony pękają od wybuchu obok · 🦆 kaczki sprowadź do wody na dole planszy</li>
+          <li>🧨 Petardy: zbij klocki obok, a pociski same polecą w cele</li>
           <li>💀 Trudne poziomy dają więcej gwiazdek · ⭐ gwiazdki budują miasteczko</li>
         </ul>
       </div>

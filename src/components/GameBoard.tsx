@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { Cell, CellType } from '../game/types';
+import { Cell, CellType, Shot } from '../game/types';
 import { GameCell } from './GameCell';
+import { RocketIcon } from './icons/PowerUpIcons';
+import { SHOT_FLIGHT_MS } from '../game/useGame';
 import { findGroup, getPowerUpForGroup, DUCK_WATER_ROWS } from '../game/logic';
 
 interface GameBoardProps {
@@ -9,6 +11,8 @@ interface GameBoardProps {
   animating?: boolean;
   /** Cells to pulse as a hint after the player has been idle ("r,c" keys). */
   hintCells?: Set<string>;
+  /** Firework missiles to fly over the board during this move. */
+  shots?: Shot[];
 }
 
 const GAP = 4;
@@ -30,7 +34,7 @@ function calcCellSize(rows: number, cols: number): number {
   return Math.max(CELL_MIN, Math.min(CELL_MAX, byWidth, byHeight));
 }
 
-export const GameBoard: React.FC<GameBoardProps> = ({ board, onCellClick, animating = false, hintCells }) => {
+export const GameBoard: React.FC<GameBoardProps> = ({ board, onCellClick, animating = false, hintCells, shots = [] }) => {
   const [hoveredGroup, setHoveredGroup] = useState<Set<string>>(new Set());
 
   const rows = board.length;
@@ -141,6 +145,31 @@ export const GameBoard: React.FC<GameBoardProps> = ({ board, onCellClick, animat
           })
         )}
       </div>
+
+      {/* Firework missiles, drawn over the grid (8 = board padding) */}
+      {shots.map(({ from, to }, i) => {
+        const step = CELL_SIZE + GAP;
+        const dx = (to[1] - from[1]) * step;
+        const dy = (to[0] - from[0]) * step;
+        return (
+          <div
+            key={`${from}-${to}`}
+            className="absolute z-30 pointer-events-none animate-shot"
+            style={{
+              left: 8 + from[1] * step,
+              top: 8 + from[0] * step,
+              width: CELL_SIZE,
+              height: CELL_SIZE,
+              animationDuration: `${SHOT_FLIGHT_MS - (i % 3) * 50}ms`,
+              '--dx': `${dx}px`,
+              '--dy': `${dy}px`,
+              '--rot': `${Math.atan2(dy, dx) * 180 / Math.PI + 90}deg`,
+            } as React.CSSProperties}
+          >
+            <RocketIcon size={CELL_SIZE * 0.8} />
+          </div>
+        );
+      })}
     </div>
   );
 };

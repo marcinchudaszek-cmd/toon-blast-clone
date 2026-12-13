@@ -19,6 +19,8 @@ import {
   countByColor,
   hasValidMoves,
   resolveBlast,
+  fireworksLit,
+  FIREWORK_SHOTS,
   applyObjectives,
 } from '../../src/game/logic';
 import type { Cell, CellColor, CellType, LevelConfig, Objectives } from '../../src/game/types';
@@ -167,6 +169,7 @@ function moveValue(board: Cell[][], positions: [number, number][], ctx: ScoreCtx
   value += ice * ((o.ice ?? 0) > 0 ? 1.2 : 0.4);
   value += balloons * ((o.balloon ?? 0) > 0 ? 1.3 : 0.3);
   if ((o.duck ?? 0) > 0) value += duckProgress(board, positions) * 1.8;
+  value += fireworksLit(board, positions).length * FIREWORK_SHOTS * 1.2;
   value += positions.length * 0.05;
   return value;
 }
@@ -193,7 +196,7 @@ export function playLevel(config: LevelConfig, opts: PlayOptions = {}): PlayResu
   let board = createBoard(
     config.rows, config.cols,
     config.crates ?? 0, config.iceCells ?? 0, config.stones ?? 0,
-    config.balloons ?? 0, config.ducks ?? 0,
+    config.balloons ?? 0, config.ducks ?? 0, config.fireworks ?? 0,
   );
   let objectives: Objectives = { ...(config.goals ?? {}) };
   const objectivesDone = () => Object.values(objectives).every(v => (v ?? 0) <= 0);
@@ -260,8 +263,11 @@ export function playLevel(config: LevelConfig, opts: PlayOptions = {}): PlayResu
       if (cands[i].value > best.value) best = cands[i];
     }
 
-    const removed = countByColor(board, best.positions);
-    const blast = resolveBlast(board, best.positions, best.spawn);
+    // Harvest mode has no goals left to aim at: steer missiles to the weakest color
+    const aim: Targets = remaining
+      ?? Object.fromEntries(colors.map(c => [c, Math.max(1, Math.round(1e4 - (cleared[c] ?? 0) / (weights[c] ?? 1)))]));
+    const blast = resolveBlast(board, best.positions, { targets: aim, objectives, fireworks: config.fireworks }, best.spawn);
+    const removed = blast.removed;
     const next = blast.final;
     objectives = applyObjectives(objectives, blast.hits);
     board = next;

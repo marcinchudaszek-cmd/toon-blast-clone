@@ -12,6 +12,8 @@ na Androida przez Capacitor.
   w **stukniętym polu** i spada razem z planszą
 - Kula disco zbiera klocki **swojego koloru** (gdy go już nie ma — najczęstszego)
 - **Reakcja łańcuchowa**: power-up trafiony wybuchem też odpala
+- **Petardy**: zbicie klocków obok odpala 3 pociski, które same lecą w cele
+  poziomu; ubytki dosypują się z góry
 - Dwa power-upy obok siebie tworzą **mega combo** (np. rakieta + rakieta czyści
   oba wiersze i obie kolumny, disco + disco całą planszę)
 - Przeszkody: skrzynie (kruszą się od sąsiedztwa), lód (topnieje od sąsiedztwa)

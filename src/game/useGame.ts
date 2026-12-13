@@ -9,7 +9,6 @@ import {
   firePowerUp,
   chainBlasts,
   isPowerUp,
-  countByColor,
   calculateStars,
   hasValidMoves,
   shuffleBoard,
@@ -18,6 +17,7 @@ import {
   applyObjectives,
   goalsMet,
   BlastHits,
+  BlastGoals,
 } from './logic';
 import { LEVELS } from './levels';
 import { GameProgress, loadProgress, saveProgress, clearProgress, todayKey } from './storage';
@@ -70,7 +70,7 @@ function initLevel(levelIdx: number, prevScore = 0): GameState {
   let board = createBoard(
     config.rows, config.cols,
     config.crates ?? 0, config.iceCells ?? 0, config.stones ?? 0,
-    config.balloons ?? 0, config.ducks ?? 0,
+    config.balloons ?? 0, config.ducks ?? 0, config.fireworks ?? 0,
   );
   // A freshly dealt board can be born without a legal move; never hand the
   // player one they cannot touch.
@@ -86,6 +86,7 @@ function initLevel(levelIdx: number, prevScore = 0): GameState {
     combo: 0,
     animating: false,
     pending: null,
+    shots: [],
     activeBooster: null,
     statsDelta: null,
     shuffleSeq: 0,
@@ -104,6 +105,9 @@ function endOfMove(won: boolean, finalMoves: number): { gameStatus: GameState['g
   if (won) return { gameStatus: finalMoves > 0 ? 'finale' : 'won', winMoves: finalMoves };
   return { gameStatus: finalMoves <= 0 ? 'lost' : 'playing', winMoves: null };
 }
+
+/** How long a firework missile flies before its target goes. */
+export const SHOT_FLIGHT_MS = 460;
 
 /** Points per leftover move, and how many are shown as rockets before the rest are cashed in at once. */
 export const FINALE_POINTS_PER_MOVE = 100;
@@ -125,6 +129,13 @@ function applyColors(
     if (c in out) out[c] = Math.max(0, (out[c] ?? 0) - (count ?? 0));
   });
   return out;
+}
+
+/** Points for every block a firework missile takes out. */
+const SHOT_POINTS = 40;
+
+function blastGoals(state: GameState): BlastGoals {
+  return { targets: state.targets, objectives: state.objectives, fireworks: LEVELS[state.level - 1]?.fireworks };
 }
 
 /** Moves granted by a "+5 moves" second chance after running dry. */
@@ -155,7 +166,7 @@ function gameReducer(state: GameState, action: Action): GameState {
     }
 
     case 'GOTO_MENU':
-      return { ...state, gameStatus: 'idle', animating: false, pending: null, activeBooster: null };
+      return { ...state, gameStatus: 'idle', animating: false, pending: null, shots: [], activeBooster: null };
 
     case 'RESTART_LEVEL':
       return initLevel(state.level - 1);
@@ -167,6 +178,7 @@ function gameReducer(state: GameState, action: Action): GameState {
         ...state.pending,
         animating: false,
         pending: null,
+        shots: [],
       };
       // The board can settle into a position with no legal move left. Redeal it
       // instead of making the player burn their remaining moves on nothing.
@@ -212,9 +224,8 @@ function gameReducer(state: GameState, action: Action): GameState {
         const positions = applyColorBomb(cleanBoard);
         if (positions.length === 0) return { ...state, activeBooster: null };
 
-        const removed = countByColor(state.board, positions);
-        const blast = resolveBlast(cleanBoard, positions);
-        const finalTargets = applyColors(state.targets, removed);
+        const blast = resolveBlast(cleanBoard, positions, blastGoals(state));
+        const finalTargets = applyColors(state.targets, blast.removed);
         const finalObjectives = applyObjectives(state.objectives, blast.hits);
 
         const scoreGain = positions.length * 80 + obstaclePoints(blast.hits);
@@ -241,7 +252,7 @@ function gameReducer(state: GameState, action: Action): GameState {
           comboReached: 0,
           scoreGained: scoreGain,
         });
-        return { ...state, board: blast.exploding, animating: true, pending, activeBooster: null, statsDelta, winMoves: end.winMoves };
+        return { ...state, board: blast.exploding, shots: blast.shots, animating: true, pending, activeBooster: null, statsDelta, winMoves: end.winMoves };
       }
       // hammer: arm it, wait for TAP_CELL
       return { ...state, activeBooster: action.booster };
@@ -268,15 +279,14 @@ function gameReducer(state: GameState, action: Action): GameState {
       // ── Hammer booster: remove single cell, no move consumed ──
       if (state.activeBooster === 'hammer') {
         // Any colored block, crate, balloon or stone; ducks can only be rescued, not smashed
-        if (cell.color === null && !['crate', 'balloon', 'stone'].includes(cell.type)) return { ...state, activeBooster: null };
+        if (cell.color === null && !['crate', 'balloon', 'stone', 'firework'].includes(cell.type)) return { ...state, activeBooster: null };
 
         const cleanBoard = state.board.map(r =>
           r.map(c => ({ ...c, exploding: false, new: false, fallDistance: undefined }))
         );
         const { positions } = chainBlasts(cleanBoard, [[row, col]], []);
-        const removed = countByColor(state.board, positions);
-        const blast = resolveBlast(cleanBoard, positions);
-        const finalTargets = applyColors(state.targets, removed);
+        const blast = resolveBlast(cleanBoard, positions, blastGoals(state));
+        const finalTargets = applyColors(state.targets, blast.removed);
         const finalObjectives = applyObjectives(state.objectives, blast.hits);
 
         const scoreGain = 50 + obstaclePoints(blast.hits);
@@ -302,7 +312,7 @@ function gameReducer(state: GameState, action: Action): GameState {
           comboReached: 0,
           scoreGained: scoreGain,
         });
-        return { ...state, board: blast.exploding, animating: true, pending, activeBooster: null, statsDelta, winMoves: end.winMoves };
+        return { ...state, board: blast.exploding, shots: blast.shots, animating: true, pending, activeBooster: null, statsDelta, winMoves: end.winMoves };
       }
 
       // ── Normal tap ──
@@ -356,12 +366,11 @@ function gameReducer(state: GameState, action: Action): GameState {
         }
       }
 
-      const removed = countByColor(state.board, positions);
-      const blast = resolveBlast(cleanBoard, positions,
+      const blast = resolveBlast(cleanBoard, positions, blastGoals(state),
         powerUpColor ? { row, col, color: powerUpColor, type: powerUpType } : undefined);
-      scoreGain += obstaclePoints(blast.hits);
+      scoreGain += obstaclePoints(blast.hits) + blast.shots.length * SHOT_POINTS;
 
-      const finalTargets = applyColors(state.targets, removed);
+      const finalTargets = applyColors(state.targets, blast.removed);
       const finalObjectives = applyObjectives(state.objectives, blast.hits);
       const finalMoves = state.moves - 1;
       const end = endOfMove(goalsMet(finalTargets, finalObjectives), finalMoves);
@@ -377,7 +386,7 @@ function gameReducer(state: GameState, action: Action): GameState {
       };
 
       const statsDelta = nextStatsDelta({
-        cellsCleared: positions.length,
+        cellsCleared: positions.length + blast.shots.length,
         powerUpsActivated: powerUpsActivatedCount,
         combosTriggered: combosTriggeredCount,
         cratesDestroyed: blast.hits.crate,
@@ -388,7 +397,7 @@ function gameReducer(state: GameState, action: Action): GameState {
         scoreGained: scoreGain,
       });
 
-      return { ...state, board: blast.exploding, animating: true, pending, statsDelta, winMoves: end.winMoves };
+      return { ...state, board: blast.exploding, shots: blast.shots, animating: true, pending, statsDelta, winMoves: end.winMoves };
     }
 
     case 'BEGIN_LEVEL': {
@@ -418,7 +427,7 @@ function gameReducer(state: GameState, action: Action): GameState {
       }
       const [row, col] = candidates[Math.floor(Math.random() * candidates.length)];
       const { positions } = chainBlasts(cleanBoard, applyRocket(cleanBoard, row, col), []);
-      const blast = resolveBlast(cleanBoard, positions);
+      const blast = resolveBlast(cleanBoard, positions, { targets: {}, objectives: {} });
       const gain = FINALE_POINTS_PER_MOVE + positions.length * 10 + obstaclePoints(blast.hits);
       playPowerUpActivate('rocket');
       const pending: PendingState = {
@@ -430,7 +439,7 @@ function gameReducer(state: GameState, action: Action): GameState {
         gameStatus: moves - 1 > 0 ? 'finale' : 'won',
         combo: 0,
       };
-      return { ...state, score, moves, board: blast.exploding, animating: true, pending };
+      return { ...state, score, moves, board: blast.exploding, shots: blast.shots, animating: true, pending };
     }
 
     default:
@@ -449,6 +458,7 @@ const initialState: GameState = {
   combo: 0,
   animating: false,
   pending: null,
+  shots: [],
   activeBooster: null,
   statsDelta: null,
   shuffleSeq: 0,
@@ -463,9 +473,9 @@ export function useGame() {
 
   useEffect(() => {
     if (!state.animating) return;
-    const t = setTimeout(() => dispatch({ type: 'APPLY_GRAVITY' }), 280);
+    const t = setTimeout(() => dispatch({ type: 'APPLY_GRAVITY' }), state.shots.length ? SHOT_FLIGHT_MS + 60 : 280);
     return () => clearTimeout(t);
-  }, [state.animating]);
+  }, [state.animating, state.shots]);
 
   useEffect(() => {
     if (state.gameStatus === 'won') { playWin(); hapticWin(); }
@@ -616,7 +626,7 @@ export function useGame() {
     // cancelling, or tapping a duck, used to waste one.
     const cell = state.board[row]?.[col];
     const hammerHits = state.activeBooster === 'hammer' && state.gameStatus === 'playing' && !state.animating && !!cell
-      && (cell.color !== null || ['crate', 'balloon', 'stone'].includes(cell.type));
+      && (cell.color !== null || ['crate', 'balloon', 'stone', 'firework'].includes(cell.type));
     if (hammerHits) {
       setProgress(prev => {
         if (prev.boosters.hammer <= 0) return prev;

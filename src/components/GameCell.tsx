@@ -3,6 +3,7 @@ import { Cell, CellType } from '../game/types';
 import { POWERUP_ICONS, RocketIcon, SparkleIcon } from './icons/PowerUpIcons';
 import { CrateIcon } from './icons/CrateIcon';
 import { StoneIcon } from './icons/StoneIcon';
+import { FireworkIcon } from './icons/FireworkIcon';
 
 interface GameCellProps {
   cell: Cell;
@@ -123,6 +124,20 @@ export const GameCell: React.FC<GameCellProps> = ({ cell, size, makes, onClick }
         className="rounded-xl flex items-center justify-center select-none bg-pink-300/25 border border-pink-200/40"
       >
         <span className="animate-rock" style={{ fontSize: size * 0.72, lineHeight: 1 }}>🎈</span>
+      </div>
+    );
+  }
+
+  // Firework — a blast next to it launches missiles at the goals
+  if (cell.type === 'firework') {
+    const fall = (cell.fallDistance ?? 0) * (size + 4);
+    return (
+      <div
+        onClick={onClick}
+        style={{ width: size, height: size, ...(fall > 0 ? { '--fall-dist': `${fall}px` } as React.CSSProperties : {}) }}
+        className={`rounded-xl flex items-center justify-center select-none bg-slate-900/35 border border-amber-200/40 ${fall > 0 ? 'animate-cell-fall' : ''}`}
+      >
+        <FireworkIcon size={size * 0.94} />
       </div>
     );
   }

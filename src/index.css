@@ -165,6 +165,17 @@ body {
   to   { transform: translateY(0); }
 }
 
+@keyframes shot {
+  0% { transform: translate(0, 0) rotate(var(--rot)) scale(0.6); }
+  25% { transform: translate(calc(var(--dx) * 0.08), calc(var(--dy) * 0.08)) rotate(var(--rot)) scale(1.15); }
+  100% { transform: translate(var(--dx), var(--dy)) rotate(var(--rot)) scale(0.9); }
+}
+
+.animate-shot {
+  animation: shot 0.46s cubic-bezier(0.5, 0, 0.8, 0.6) both;
+  filter: drop-shadow(0 0 8px rgba(251, 191, 36, 0.95));
+}
+
 .animate-bounce-in {
   animation: bounce-in 0.35s cubic-bezier(0.36, 0.07, 0.19, 0.97);
 }

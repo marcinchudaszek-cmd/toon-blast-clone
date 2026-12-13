@@ -300,7 +300,7 @@ export default function App() {
 
       {/* Game Board */}
       <div className="relative z-10">
-        <GameBoard board={state.board} onCellClick={tapCell} animating={state.animating} hintCells={hintCells} />
+        <GameBoard board={state.board} onCellClick={tapCell} animating={state.animating} hintCells={hintCells} shots={state.shots} />
         {state.gameStatus === 'finale' && (
           <button
             onClick={() => tapCell(0, 0)}

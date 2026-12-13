@@ -133,6 +133,9 @@ const isHard = (lvl: number) => lvl > 10 && !isBoss(lvl) && !isBreather(lvl) && 
 /** Ducks need room to fall: every third level from 15, never on a boss. */
 const hasDucks = (lvl: number) => lvl >= 15 && lvl % 3 === 0 && !isBoss(lvl);
 
+/** Fireworks help the player, so they come on every second level and on bosses. */
+const fireworkCount = (lvl: number) => (lvl >= 8 && (lvl % 2 === 0 || isBoss(lvl)) ? 2 + Math.floor(lvl / 60) : 0);
+
 /** Obstacles as a share of the board, capped so they never choke it. */
 function obstacles(lvl: number, rows: number, cols: number): { crates: number; ice: number; stones: number; balloons: number; ducks: number } {
   const cells = rows * cols;
@@ -217,6 +220,7 @@ function buildLevel(lvl: number, name: string): { config: LevelConfig; measured:
   // Obstacle goals take moves of their own; ducks most of all.
   const moves = moveBudget(lvl) + (ducks > 0 ? 6 : 0) + (goals.crate || goals.ice || goals.balloon ? 2 : 0);
   const { colors, weights } = goalShape(lvl);
+  const fireworks = fireworkCount(lvl);
 
   const shape: LevelConfig = {
     level: lvl, rows, cols, moves, name,
@@ -226,6 +230,7 @@ function buildLevel(lvl: number, name: string): { config: LevelConfig; measured:
     ...(stones > 0 ? { stones } : {}),
     ...(balloons > 0 ? { balloons } : {}),
     ...(ducks > 0 ? { ducks } : {}),
+    ...(fireworks > 0 ? { fireworks } : {}),
     ...(Object.keys(goals).length ? { goals } : {}),
     ...(isBoss(lvl) ? { difficulty: 'superhard' as const } : isHard(lvl) ? { difficulty: 'hard' as const } : {}),
   };
@@ -294,6 +299,7 @@ function serialize(levels: LevelConfig[]): string {
       l.stones ? `\n    stones: ${l.stones},` : '',
       l.balloons ? `\n    balloons: ${l.balloons},` : '',
       l.ducks ? `\n    ducks: ${l.ducks},` : '',
+      l.fireworks ? `\n    fireworks: ${l.fireworks},` : '',
       l.goals ? `\n    goals: { ${Object.entries(l.goals).map(([k, v]) => `${k}: ${v}`).join(', ')} },` : '',
       l.difficulty ? `\n    difficulty: '${l.difficulty}',` : '',
     ].join('');
