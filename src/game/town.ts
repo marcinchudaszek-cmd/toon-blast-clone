@@ -3,6 +3,8 @@
  * spent on building a little town, one district at a time. Finishing a
  * district pays out a big booster pack.
  */
+import type { RewardPack } from './rewards';
+
 export interface TownItem { id: string; icon: string; name: string; cost: number }
 export interface TownArea { id: string; icon: string; name: string; items: TownItem[] }
 
@@ -32,7 +34,7 @@ export function isAreaDone(a: TownArea, built: string[]): boolean {
 }
 
 /** Pack paid out for finishing a district (bigger for later districts). */
-export function areaReward(index: number) {
+export function areaReward(index: number): RewardPack {
   const n = 2 + Math.floor(index / 2);
-  return { hammer: n, extraMoves: n, colorBomb: n, rocket: n, bomb: n, disco: Math.max(1, n - 1) };
+  return { coins: 100 * n, hammer: n, glove: n, anvil: n, rocket: n, bomb: n, disco: Math.max(1, n - 1) };
 }

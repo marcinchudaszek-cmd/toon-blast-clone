@@ -1,26 +1,13 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
-import { BoosterType, CellColor, CellType, GameState, PendingState, StatsDelta } from './types';
+import { BoosterType, Cell, CellColor, CellType, Fx, GameState, PendingState, StatsDelta } from './types';
 import {
-  createBoard,
-  findGroup,
-  getPowerUpForGroup,
-  applyRocket,
-  applyColorBomb,
-  firePowerUp,
-  chainBlasts,
-  isPowerUp,
-  calculateStars,
-  hasValidMoves,
-  shuffleBoard,
-  placeStartPowerUps,
-  resolveBlast,
-  applyObjectives,
-  goalsMet,
-  BlastHits,
-  BlastGoals,
+  applyColors, applyObjectives, boosterPositions, calculateStars, chainBlasts, createPowerUpCell, findGroup,
+  FINALE_POINTS_PER_MOVE, firePowerUp, getPowerUpForGroup, goalsMet, hasValidMoves, isPowerUp, moveScore, obstaclePoints,
+  placeStartPowerUps, resolveBlast, shuffleBoard, BlastGoals, BlastOptions,
 } from './logic';
+import { createBoard } from './layout';
 import { LEVELS } from './levels';
-import { GameProgress, loadProgress, saveProgress, clearProgress, todayKey } from './storage';
+import { GameProgress, clearProgress, grant, loadProgress, saveProgress, todayKey } from './storage';
 import {
   playPop, playNope, playLand, playPowerUpCreated, playPowerUpActivate, playPowerUpCombo, playCombo,
   playFirework, playHammer, playBonus, playObstacles, playWin, playLose,
@@ -28,9 +15,14 @@ import {
 import { hapticBlast, hapticCombo, hapticLose, hapticPowerUp, hapticWin } from './haptics';
 import { ACHIEVEMENTS, AchievementDef, findNewlyUnlocked } from './achievements';
 import { getDailyOffer, isClaimAvailable } from './dailyReward';
-import { StartBooster, START_BOOSTERS, streakGift, STAR_CHEST_GOAL, chestReward, ChestReward, hardBonus } from './rewards';
+import {
+  StartBooster, START_BOOSTERS, streakGift, STAR_CHEST_GOAL, chestReward, hardBonus, winCoins, continuePrice,
+  MILESTONE_INTERVAL, MILESTONE_PACK, PRICES, LIVES_PRICE, RewardPack,
+} from './rewards';
 import { ALL_TOWN_ITEMS, TOWN, isAreaDone, areaReward } from './town';
-import { EventKind, currentEventState, eventForWeek, EVENT_REWARD } from './events';
+import { EventKind, currentEventState, eventForWeek, EVENT_REWARD, EVENT_TOWN_STARS } from './events';
+import { livesNow, loseLife, MAX_LIVES } from './lives';
+import { CardDraw, CARD_SETS, drawCard, isSetDone, REPEAT_COINS, SET_REWARD } from './cards';
 
 /** Adds to this week's event if it tracks `kind`. */
 function bumpEvent(p: GameProgress, kind: EventKind, amount: number): GameProgress {
@@ -40,49 +32,28 @@ function bumpEvent(p: GameProgress, kind: EventKind, amount: number): GameProgre
   return { ...p, weeklyEvent: { ...ev, progress: ev.progress + amount } };
 }
 
-/** Adds a reward pack to the inventories. */
-function grant(p: GameProgress, r: { hammer: number; extraMoves: number; colorBomb: number; rocket: number; bomb: number; disco: number }): GameProgress {
-  return {
-    ...p,
-    boosters: { hammer: p.boosters.hammer + r.hammer, extraMoves: p.boosters.extraMoves + r.extraMoves, colorBomb: p.boosters.colorBomb + r.colorBomb },
-    startBoosters: { rocket: p.startBoosters.rocket + r.rocket, bomb: p.startBoosters.bomb + r.bomb, disco: p.startBoosters.disco + r.disco },
-  };
-}
-
-// Booster milestone refill — every Nth completed level rewards the player with
-// extra boosters of every type, so they don't run dry on later, harder boards.
-export const MILESTONE_INTERVAL = 5;
-export const MILESTONE_BOOSTER_AMOUNT = 2;
-
 type Action =
   | { type: 'TAP_CELL'; row: number; col: number }
   | { type: 'APPLY_GRAVITY' }
-  | { type: 'NEXT_LEVEL' }
-  | { type: 'RESTART_LEVEL' }
-  | { type: 'START_GAME' }
-  | { type: 'GOTO_MENU' }
   | { type: 'GOTO_LEVEL'; level: number }
-  | { type: 'ACTIVATE_BOOSTER'; booster: BoosterType; extraMovesCount?: number }
+  | { type: 'GOTO_MENU' }
+  | { type: 'ACTIVATE_BOOSTER'; booster: BoosterType }
   | { type: 'CANCEL_BOOSTER' }
   | { type: 'SECOND_CHANCE' }
   | { type: 'BEGIN_LEVEL'; powerUps: CellType[] }
   | { type: 'FINALE_STEP' };
 
-function initLevel(levelIdx: number, prevScore = 0): GameState {
-  const config = LEVELS[levelIdx];
-  let board = createBoard(
-    config.rows, config.cols,
-    config.crates ?? 0, config.iceCells ?? 0, config.stones ?? 0,
-    config.balloons ?? 0, config.ducks ?? 0, config.fireworks ?? 0,
-  );
-  // A freshly dealt board can be born without a legal move; never hand the
-  // player one they cannot touch.
-  if (!hasValidMoves(board)) board = shuffleBoard(board);
+const configOf = (state: GameState) => LEVELS[Math.min(state.level, LEVELS.length) - 1];
+
+function initLevel(level: number): GameState {
+  const config = LEVELS[Math.max(0, Math.min(level, LEVELS.length) - 1)];
+  let board = createBoard(config);
+  if (!hasValidMoves(board)) board = shuffleBoard(board, config.colors);
   return {
     board,
-    score: prevScore,
+    score: 0,
     moves: config.moves,
-    level: levelIdx + 1,
+    level: config.level,
     targets: { ...config.targets },
     objectives: { ...(config.goals ?? {}) },
     gameStatus: 'playing',
@@ -90,176 +61,103 @@ function initLevel(levelIdx: number, prevScore = 0): GameState {
     animating: false,
     pending: null,
     shots: [],
+    fx: [],
     activeBooster: null,
     statsDelta: null,
     shuffleSeq: 0,
     continuesUsed: 0,
     preLevel: true,
-    winMoves: null,
+    finaleArmed: false,
   };
-}
-
-/**
- * Status after a move. A win with moves to spare goes to the 'finale' first:
- * the leftover moves are fired as rockets (and scored) before the win screen,
- * as in Toon Blast. `winMoves` keeps the count for the star rating.
- */
-function endOfMove(won: boolean, finalMoves: number): { gameStatus: GameState['gameStatus']; winMoves: number | null } {
-  if (won) return { gameStatus: finalMoves > 0 ? 'finale' : 'won', winMoves: finalMoves };
-  return { gameStatus: finalMoves <= 0 ? 'lost' : 'playing', winMoves: null };
 }
 
 /** How long a firework missile flies before its target goes. */
 export const SHOT_FLIGHT_MS = 460;
+/** How long a power-up's beam or blast is on screen. */
+export const FX_MS = 380;
 
-/** Points per leftover move, and how many are shown as rockets before the rest are cashed in at once. */
-export const FINALE_POINTS_PER_MOVE = 100;
-const FINALE_MAX_ROCKETS = 10;
+/** Leftover moves shown as rockets on the board; the rest only pay points. */
+const FINALE_MAX_ROCKETS = 14;
 
-/** Points for obstacles a move took out (stones only yield to power-ups, so they pay most). */
-function obstaclePoints(h: BlastHits): number {
-  return h.crate * 100 + h.ice * 50 + h.balloon * 60 + h.duck * 250 + h.stone * 120;
-}
-
-/** Subtracts a move's cleared colors from the color goals. */
-function applyColors(
-  targets: Partial<Record<CellColor, number>>,
-  removed: Partial<Record<CellColor, number>>,
-): Partial<Record<CellColor, number>> {
-  const out = { ...targets };
-  Object.entries(removed).forEach(([color, count]) => {
-    const c = color as CellColor;
-    if (c in out) out[c] = Math.max(0, (out[c] ?? 0) - (count ?? 0));
-  });
-  return out;
-}
-
-/** Points for every block a firework missile takes out. */
-const SHOT_POINTS = 40;
-
-function blastGoals(state: GameState): BlastGoals {
-  return { targets: state.targets, objectives: state.objectives, fireworks: LEVELS[state.level - 1]?.fireworks };
-}
-
-/** Moves granted by a "+5 moves" second chance after running dry. */
+/** Moves bought with "play on". */
 export const SECOND_CHANCE_MOVES = 5;
 
 let statsSeq = 0;
-function nextStatsDelta(partial: Omit<StatsDelta, 'seq'>): StatsDelta {
-  statsSeq += 1;
-  return { seq: statsSeq, ...partial };
+
+const settledCopy = (board: Cell[][]): Cell[][] => board.map(row => row.map(cell =>
+  ({ ...cell, exploding: false, new: false, slid: false, fallDistance: undefined })));
+
+/** Can this booster do anything on the tapped cell? */
+export function boosterWorksOn(booster: BoosterType, cell: Cell | undefined): boolean {
+  if (!cell || cell.type === 'hole') return false;
+  return booster !== 'hammer' || !['empty', 'duck', 'wire'].includes(cell.type);
+}
+
+/** Resolves a set of cleared cells into the animating state with the settled board pending. */
+function startMove(state: GameState, board: Cell[][], positions: [number, number][], opts: BlastOptions, move: {
+  points: number; combo: number; fx: Fx[]; powerUps: number; combos: number; cost: number;
+}): GameState {
+  const config = configOf(state);
+  const goals: BlastGoals = { targets: state.targets, objectives: state.objectives, fireworks: config.fireworks, palette: config.colors };
+  const blast = resolveBlast(board, positions, goals, opts);
+  const gain = move.points + obstaclePoints(blast.hits, blast.shots.length);
+  const targets = applyColors(state.targets, blast.removed);
+  const objectives = applyObjectives(state.objectives, blast.hits);
+  const moves = state.moves - move.cost;
+  const won = goalsMet(targets, objectives);
+  const pending: PendingState = {
+    board: blast.final, score: state.score + gain, moves, targets, objectives,
+    gameStatus: won ? (moves > 0 ? 'finale' : 'won') : moves <= 0 ? 'lost' : 'playing',
+    combo: move.combo,
+  };
+  const statsDelta: StatsDelta = {
+    seq: ++statsSeq,
+    cellsCleared: positions.length + blast.shots.length,
+    powerUpsActivated: move.powerUps,
+    combosTriggered: move.combos,
+    cratesDestroyed: blast.hits.crate,
+    iceBroken: blast.hits.ice,
+    balloonsPopped: blast.hits.balloon,
+    ducksRescued: blast.hits.duck,
+    birdsFreed: blast.hits.bird,
+    bottlesCollected: blast.hits.bottle,
+    conesCollected: blast.hits.cone,
+    comboReached: move.combo,
+    scoreGained: gain,
+  };
+  return { ...state, board: blast.exploding, shots: blast.shots, fx: move.fx, animating: true, pending, activeBooster: null, statsDelta };
 }
 
 function gameReducer(state: GameState, action: Action): GameState {
   switch (action.type) {
-    case 'START_GAME':
-      return initLevel(0);
-
-    case 'GOTO_LEVEL': {
-      const idx = Math.min(action.level - 1, LEVELS.length - 1);
-      return initLevel(idx);
-    }
-
-    case 'NEXT_LEVEL': {
-      const nextIdx = state.level;
-      if (nextIdx >= LEVELS.length) {
-        return { ...state, gameStatus: 'won', level: LEVELS.length + 1 };
-      }
-      return initLevel(nextIdx, state.score);
-    }
+    case 'GOTO_LEVEL':
+      return initLevel(action.level);
 
     case 'GOTO_MENU':
-      return { ...state, gameStatus: 'idle', animating: false, pending: null, shots: [], activeBooster: null };
-
-    case 'RESTART_LEVEL':
-      return initLevel(state.level - 1);
+      return { ...state, gameStatus: 'idle', animating: false, pending: null, shots: [], fx: [], activeBooster: null };
 
     case 'APPLY_GRAVITY': {
       if (!state.pending) return { ...state, animating: false };
-      const settled: GameState = {
-        ...state,
-        ...state.pending,
-        animating: false,
-        pending: null,
-        shots: [],
-      };
-      // The board can settle into a position with no legal move left. Redeal it
-      // instead of making the player burn their remaining moves on nothing.
+      const settled: GameState = { ...state, ...state.pending, animating: false, pending: null, shots: [], fx: [] };
+      // Redeal a dead board instead of making the player burn moves on nothing
       if (settled.gameStatus === 'playing' && !hasValidMoves(settled.board)) {
-        return {
-          ...settled,
-          board: shuffleBoard(settled.board),
-          shuffleSeq: settled.shuffleSeq + 1,
-        };
+        return { ...settled, board: shuffleBoard(settled.board, configOf(state).colors), shuffleSeq: settled.shuffleSeq + 1 };
       }
       return settled;
     }
 
     case 'SECOND_CHANCE': {
-      if (state.gameStatus !== 'lost' || state.continuesUsed >= 1) return state;
-      let board = state.board;
-      if (!hasValidMoves(board)) board = shuffleBoard(board);
-      return {
-        ...state,
-        board,
-        gameStatus: 'playing',
-        moves: SECOND_CHANCE_MOVES,
-        continuesUsed: state.continuesUsed + 1,
-        animating: false,
-        pending: null,
-        activeBooster: null,
-      };
+      if (state.gameStatus !== 'lost') return state;
+      const board = hasValidMoves(state.board) ? state.board : shuffleBoard(state.board, configOf(state).colors);
+      return { ...state, board, gameStatus: 'playing', moves: SECOND_CHANCE_MOVES, continuesUsed: state.continuesUsed + 1 };
     }
 
     case 'ACTIVATE_BOOSTER': {
       if (state.gameStatus !== 'playing' || state.animating || state.preLevel) return state;
-      // extraMoves booster applies immediately (no cell tap needed)
-      if (action.booster === 'extraMoves') {
+      if (action.booster === 'dice') {
         playBonus();
-        return { ...state, moves: state.moves + (action.extraMovesCount ?? 3), activeBooster: null };
+        return { ...state, board: shuffleBoard(settledCopy(state.board), configOf(state).colors), activeBooster: null };
       }
-      // hammer & colorBomb need a cell tap — just arm them
-      // colorBomb fires immediately without needing a cell tap
-      if (action.booster === 'colorBomb') {
-        // Apply disco-style: remove all cells of most common color, cost 1 move
-        const cleanBoard = state.board.map(r =>
-          r.map(c => ({ ...c, exploding: false, new: false, fallDistance: undefined }))
-        );
-        const positions = applyColorBomb(cleanBoard);
-        if (positions.length === 0) return { ...state, activeBooster: null };
-        playPowerUpActivate('disco');
-
-        const blast = resolveBlast(cleanBoard, positions, blastGoals(state));
-        const finalTargets = applyColors(state.targets, blast.removed);
-        const finalObjectives = applyObjectives(state.objectives, blast.hits);
-
-        const scoreGain = positions.length * 80 + obstaclePoints(blast.hits);
-        const finalMoves = state.moves - 1;
-        const end = endOfMove(goalsMet(finalTargets, finalObjectives), finalMoves);
-
-        const pending: PendingState = {
-          board: blast.final,
-          score: state.score + scoreGain,
-          moves: finalMoves,
-          targets: finalTargets,
-          objectives: finalObjectives,
-          gameStatus: end.gameStatus,
-          combo: 0,
-        };
-        const statsDelta = nextStatsDelta({
-          cellsCleared: positions.length,
-          powerUpsActivated: 0,
-          combosTriggered: 0,
-          cratesDestroyed: blast.hits.crate,
-          iceBroken: blast.hits.ice,
-          balloonsPopped: blast.hits.balloon,
-          ducksRescued: blast.hits.duck,
-          comboReached: 0,
-          scoreGained: scoreGain,
-        });
-        return { ...state, board: blast.exploding, shots: blast.shots, animating: true, pending, activeBooster: null, statsDelta, winMoves: end.winMoves };
-      }
-      // hammer: arm it, wait for TAP_CELL
       return { ...state, activeBooster: action.booster };
     }
 
@@ -267,146 +165,46 @@ function gameReducer(state: GameState, action: Action): GameState {
       return { ...state, activeBooster: null };
 
     case 'TAP_CELL': {
-      // A tap during the finale skips the rocket show: cash in the rest at once.
-      if (state.gameStatus === 'finale') {
-        if (state.pending) {
-          const p = state.pending;
-          return { ...state, pending: { ...p, score: p.score + p.moves * FINALE_POINTS_PER_MOVE, moves: 0, gameStatus: 'won' } };
-        }
-        return { ...state, score: state.score + state.moves * FINALE_POINTS_PER_MOVE, moves: 0, gameStatus: 'won' };
-      }
       if (state.gameStatus !== 'playing' || state.animating || state.preLevel) return state;
-
       const { row, col } = action;
       const cell = state.board[row]?.[col];
-      if (!cell || cell.type === 'empty') return state;
+      if (!cell) return state;
 
-      // ── Hammer booster: remove single cell, no move consumed ──
-      if (state.activeBooster === 'hammer') {
-        // Any colored block, crate, balloon or stone; ducks can only be rescued, not smashed
-        if (cell.color === null && !['crate', 'balloon', 'stone', 'firework'].includes(cell.type)) return { ...state, activeBooster: null };
-
-        const cleanBoard = state.board.map(r =>
-          r.map(c => ({ ...c, exploding: false, new: false, fallDistance: undefined }))
-        );
+      const booster = state.activeBooster;
+      if (booster && booster !== 'dice') {
+        if (!boosterWorksOn(booster, cell)) return { ...state, activeBooster: null };
+        const board = settledCopy(state.board);
         playHammer();
-        const { positions } = chainBlasts(cleanBoard, [[row, col]], []);
-        const blast = resolveBlast(cleanBoard, positions, blastGoals(state));
-        const finalTargets = applyColors(state.targets, blast.removed);
-        const finalObjectives = applyObjectives(state.objectives, blast.hits);
-
-        const scoreGain = 50 + obstaclePoints(blast.hits);
-        const end = endOfMove(goalsMet(finalTargets, finalObjectives), state.moves);
-        // hammer doesn't consume a move
-        const pending: PendingState = {
-          board: blast.final,
-          score: state.score + scoreGain,
-          moves: state.moves,
-          targets: finalTargets,
-          objectives: finalObjectives,
-          gameStatus: end.gameStatus === 'lost' ? 'playing' : end.gameStatus,
-          combo: 0,
-        };
-        const statsDelta = nextStatsDelta({
-          cellsCleared: positions.length,
-          powerUpsActivated: 0,
-          combosTriggered: 0,
-          cratesDestroyed: blast.hits.crate,
-          iceBroken: blast.hits.ice,
-          balloonsPopped: blast.hits.balloon,
-          ducksRescued: blast.hits.duck,
-          comboReached: 0,
-          scoreGained: scoreGain,
+        const hit = chainBlasts(board, boosterPositions(board, booster, row, col), []);
+        const line: Fx[] = booster === 'glove' ? [{ kind: 'h', row, col: 0 }] : booster === 'anvil' ? [{ kind: 'v', row: 0, col }] : [{ kind: 'boom', row, col, size: 1.6 }];
+        return startMove(state, board, hit.positions, {}, {
+          points: hit.positions.length * 20, combo: 0, fx: [...line, ...hit.fx], powerUps: hit.triggered, combos: 0, cost: 0,
         });
-        return { ...state, board: blast.exploding, shots: blast.shots, animating: true, pending, activeBooster: null, statsDelta, winMoves: end.winMoves };
       }
-
-      // ── Normal tap ──
-      if (cell.color === null) return state;
-
-      const cleanBoard = state.board.map(r =>
-        r.map(c => ({ ...c, exploding: false, new: false, fallDistance: undefined }))
-      );
-
-      let positions: [number, number][] = [];
-      let scoreGain = 0;
-      let combo = 0;
-      let powerUpColor: CellColor | null = null;
-      let powerUpType = getPowerUpForGroup(0);
-      let powerUpsActivatedCount = 0;
-      let combosTriggeredCount = 0;
 
       if (isPowerUp(cell.type)) {
-        const fired = firePowerUp(cleanBoard, row, col);
-        positions = fired.positions;
-        powerUpsActivatedCount = fired.activated;
-        if (fired.combo) {
-          scoreGain = positions.length * 130;
-          combo = state.combo + 2;
-          combosTriggeredCount = 1;
-          playPowerUpCombo();
-          hapticCombo();
-        } else {
-          scoreGain = positions.length * { rocket: 50, bomb: 75, disco: 100 }[cell.type];
-          combo = state.combo + 1;
-          playPowerUpActivate(cell.type);
-          hapticPowerUp();
-        }
-      } else {
-        const group = findGroup(cleanBoard, row, col);
-        if (group.length < 2) {
-          playNope();
-          return state;
-        }
-
-        powerUpType = getPowerUpForGroup(group.length);
-        positions = group;
-        scoreGain = group.length * (group.length >= 5 ? 40 : 20);
-        combo = 0;
-
-        if (powerUpType !== 'normal') {
-          powerUpColor = cell.color as CellColor;
-          playPop(positions.length);
-          playPowerUpCreated(powerUpType as 'rocket' | 'bomb' | 'disco');
-          hapticPowerUp();
-        } else {
-          playPop(positions.length);
-          hapticBlast(positions.length);
-        }
+        const board = settledCopy(state.board);
+        const fired = firePowerUp(board, row, col);
+        if (fired.combo) { playPowerUpCombo(); hapticCombo(); }
+        else { playPowerUpActivate(cell.type); hapticPowerUp(); }
+        return startMove(state, board, fired.positions, { tick: true }, {
+          points: moveScore(fired.positions.length, fired.combo ? 'combo' : cell.type),
+          combo: state.combo + (fired.combo ? 2 : 1),
+          fx: fired.fx, powerUps: fired.activated, combos: fired.combo ? 1 : 0, cost: 1,
+        });
       }
 
-      const blast = resolveBlast(cleanBoard, positions, blastGoals(state),
-        powerUpColor ? { row, col, color: powerUpColor, type: powerUpType } : undefined);
-      scoreGain += obstaclePoints(blast.hits) + blast.shots.length * SHOT_POINTS;
-
-      const finalTargets = applyColors(state.targets, blast.removed);
-      const finalObjectives = applyObjectives(state.objectives, blast.hits);
-      const finalMoves = state.moves - 1;
-      const end = endOfMove(goalsMet(finalTargets, finalObjectives), finalMoves);
-
-      const pending: PendingState = {
-        board: blast.final,
-        score: state.score + scoreGain,
-        moves: finalMoves,
-        targets: finalTargets,
-        objectives: finalObjectives,
-        gameStatus: end.gameStatus,
-        combo,
-      };
-
-      const statsDelta = nextStatsDelta({
-        cellsCleared: positions.length + blast.shots.length,
-        powerUpsActivated: powerUpsActivatedCount,
-        combosTriggered: combosTriggeredCount,
-        cratesDestroyed: blast.hits.crate,
-        iceBroken: blast.hits.ice,
-        balloonsPopped: blast.hits.balloon,
-        ducksRescued: blast.hits.duck,
-        comboReached: combo,
-        scoreGained: scoreGain,
-      });
-
-      return { ...state, board: blast.exploding, shots: blast.shots, animating: true, pending, statsDelta, winMoves: end.winMoves };
+      if (cell.type !== 'normal') return state;
+      const board = settledCopy(state.board);
+      const group = findGroup(board, row, col);
+      if (group.length < 2) { playNope(); return state; }
+      const earned = getPowerUpForGroup(group.length);
+      const color = cell.color as CellColor;
+      playPop(group.length);
+      if (isPowerUp(earned)) { playPowerUpCreated(earned); hapticPowerUp(); } else hapticBlast(group.length);
+      return startMove(state, board, group, {
+        matched: color, tick: true, spawn: earned !== 'normal' ? { row, col, color, type: earned } : undefined,
+      }, { points: moveScore(group.length, 'match'), combo: 0, fx: [], powerUps: 0, combos: 0, cost: 1 });
     }
 
     case 'BEGIN_LEVEL': {
@@ -415,40 +213,33 @@ function gameReducer(state: GameState, action: Action): GameState {
       return { ...state, board, preLevel: false };
     }
 
+    // The leftover moves first turn blocks into rockets, then everything on the board goes off at once
     case 'FINALE_STEP': {
       if (state.gameStatus !== 'finale' || state.animating) return state;
-      let moves = state.moves;
-      let score = state.score;
-      // Long tails are cashed in at once so the show never drags on.
-      if (moves > FINALE_MAX_ROCKETS) {
-        score += (moves - FINALE_MAX_ROCKETS) * FINALE_POINTS_PER_MOVE;
-        moves = FINALE_MAX_ROCKETS;
+      const board = settledCopy(state.board);
+      if (!state.finaleArmed) {
+        const free: [number, number][] = [];
+        board.forEach((row, r) => row.forEach((cell, c) => { if (cell.type === 'normal') free.push([r, c]); }));
+        for (let n = Math.min(state.moves, FINALE_MAX_ROCKETS); n > 0 && free.length; n--) {
+          const [[r, c]] = free.splice(Math.floor(Math.random() * free.length), 1);
+          board[r][c] = createPowerUpCell(r, c, board[r][c].color as CellColor, 'rocket');
+        }
+        playPowerUpCreated('rocket');
+        return { ...state, board, finaleArmed: true };
       }
-      const cleanBoard = state.board.map(r =>
-        r.map(c => ({ ...c, exploding: false, new: false, fallDistance: undefined }))
-      );
-      const candidates: [number, number][] = [];
-      cleanBoard.forEach((row, r) => row.forEach((cell, c) => {
-        if (cell.type === 'normal' && cell.color) candidates.push([r, c]);
-      }));
-      if (moves <= 0 || candidates.length === 0) {
-        return { ...state, board: cleanBoard, score: score + moves * FINALE_POINTS_PER_MOVE, moves: 0, gameStatus: 'won' };
-      }
-      const [row, col] = candidates[Math.floor(Math.random() * candidates.length)];
-      const { positions } = chainBlasts(cleanBoard, applyRocket(cleanBoard, row, col), []);
-      const blast = resolveBlast(cleanBoard, positions, { targets: {}, objectives: {} });
-      const gain = FINALE_POINTS_PER_MOVE + positions.length * 10 + obstaclePoints(blast.hits);
-      playPowerUpActivate('rocket');
-      const pending: PendingState = {
-        board: blast.final,
-        score: score + gain,
-        moves: moves - 1,
-        targets: state.targets,
-        objectives: state.objectives,
-        gameStatus: moves - 1 > 0 ? 'finale' : 'won',
-        combo: 0,
+      const lit: [number, number][] = [];
+      board.forEach((row, r) => row.forEach((cell, c) => { if (isPowerUp(cell.type)) lit.push([r, c]); }));
+      const { positions, fx } = chainBlasts(board, lit, []);
+      const blast = resolveBlast(board, positions, { targets: {}, objectives: {}, palette: configOf(state).colors });
+      playPowerUpCombo();
+      hapticCombo();
+      return {
+        ...state, board: blast.exploding, shots: blast.shots, fx, animating: true,
+        pending: {
+          board: blast.final, moves: 0, targets: state.targets, objectives: state.objectives, gameStatus: 'won', combo: 0,
+          score: state.score + state.moves * FINALE_POINTS_PER_MOVE + positions.length * 10 + obstaclePoints(blast.hits, blast.shots.length),
+        },
       };
-      return { ...state, score, moves, board: blast.exploding, shots: blast.shots, animating: true, pending };
     }
 
     default:
@@ -456,35 +247,27 @@ function gameReducer(state: GameState, action: Action): GameState {
   }
 }
 
-const initialState: GameState = {
-  board: createBoard(8, 7),
-  score: 0,
-  moves: 20,
-  level: 1,
-  targets: { red: 10, blue: 10 },
-  objectives: {},
-  gameStatus: 'idle',
-  combo: 0,
-  animating: false,
-  pending: null,
-  shots: [],
-  activeBooster: null,
-  statsDelta: null,
-  shuffleSeq: 0,
-  continuesUsed: 0,
-  preLevel: false,
-  winMoves: null,
-};
+export interface WinSummary { stars: number; coins: number; cards: CardDraw[]; milestone: boolean; bonus: RewardPack }
 
 export function useGame() {
-  const [state, dispatch] = useReducer(gameReducer, initialState);
+  const [state, dispatch] = useReducer(gameReducer, 1, level => ({ ...initLevel(level), gameStatus: 'idle' as const, preLevel: false }));
   const [progress, setProgress] = useState<GameProgress>(() => loadProgress());
+  const [winSummary, setWinSummary] = useState<WinSummary | null>(null);
+
+  /** Changes the progress and stores it. */
+  const update = useCallback((change: (p: GameProgress) => GameProgress) => {
+    setProgress(prev => {
+      const next = change(prev);
+      if (next !== prev) saveProgress(next);
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     if (!state.animating) return;
-    const t = setTimeout(() => dispatch({ type: 'APPLY_GRAVITY' }), state.shots.length ? SHOT_FLIGHT_MS + 60 : 280);
+    const t = setTimeout(() => dispatch({ type: 'APPLY_GRAVITY' }), state.shots.length ? SHOT_FLIGHT_MS + 60 : state.fx.length ? FX_MS : 230);
     return () => clearTimeout(t);
-  }, [state.animating, state.shots]);
+  }, [state.animating, state.shots, state.fx]);
 
   useEffect(() => {
     if (state.gameStatus === 'won') { playWin(); hapticWin(); }
@@ -501,7 +284,10 @@ export function useGame() {
 
   useEffect(() => {
     const d = state.statsDelta;
-    if (d) playObstacles({ crate: d.cratesDestroyed, ice: d.iceBroken, balloon: d.balloonsPopped, duck: d.ducksRescued });
+    if (d) playObstacles({
+      crate: d.cratesDestroyed, ice: d.iceBroken, balloon: d.balloonsPopped, duck: d.ducksRescued,
+      bird: d.birdsFreed, glass: d.bottlesCollected + d.conesCollected,
+    });
   }, [state.statsDelta]);
 
   // The board has just been let go: blocks land a moment later
@@ -511,373 +297,245 @@ export function useGame() {
     wasAnimating.current = state.animating;
   }, [state.animating, state.gameStatus]);
 
-  // Save progress when a level is won
+  // Pay out a win, once per win
+  const paidOut = useRef(false);
   useEffect(() => {
-    if (state.gameStatus !== 'won' || state.level > LEVELS.length) return;
-    const config = LEVELS[state.level - 1];
-    const stars = calculateStars(state.winMoves ?? state.moves, config.moves);
-    // Every MILESTONE_INTERVAL completed levels, refill all booster types —
-    // keeps players from running dry on bigger/harder boards later in the game.
-    const isMilestone = state.level % MILESTONE_INTERVAL === 0;
-    const bonus = hardBonus(config.difficulty);
-    const hammerBonus = (stars === 3 ? 1 : 0) + (isMilestone ? MILESTONE_BOOSTER_AMOUNT : 0) + bonus.boosters;
-    const extraMovesBonus = (isMilestone ? MILESTONE_BOOSTER_AMOUNT : 0) + bonus.boosters;
-    const colorBombBonus = (isMilestone ? MILESTONE_BOOSTER_AMOUNT : 0) + bonus.boosters;
-    setProgress(prev => {
-      let next: GameProgress = {
-        ...prev,
-        unlockedLevel: Math.max(prev.unlockedLevel, Math.min(state.level + 1, LEVELS.length)),
-        bestScores: {
-          ...prev.bestScores,
-          [state.level]:
-            prev.bestScores[state.level] !== undefined
-              ? Math.max(prev.bestScores[state.level], state.score)
-              : state.score,
-        },
-        levelStars: {
-          ...prev.levelStars,
-          [state.level]: Math.max(prev.levelStars[state.level] ?? 0, stars),
-        },
-        boosters: {
-          hammer: prev.boosters.hammer + hammerBonus,
-          extraMoves: prev.boosters.extraMoves + extraMovesBonus,
-          colorBomb: prev.boosters.colorBomb + colorBombBonus,
-        },
-        stats: {
-          ...prev.stats,
-          levelsCompleted: prev.stats.levelsCompleted + 1,
-        },
+    if (state.gameStatus !== 'won') { paidOut.current = false; return; }
+    if (paidOut.current) return;
+    paidOut.current = true;
+    const { level, score } = state;
+    const config = configOf(state);
+    const stars = calculateStars(score, config.stars);
+    const hard = hardBonus(config.difficulty);
+    const milestone = level % MILESTONE_INTERVAL === 0;
+    const coins = winCoins(stars, config.difficulty);
+    const cards: CardDraw[] = [];
+    const owned = [...progress.cards];
+    for (let i = 0; i < (config.difficulty ? 2 : 1); i++) {
+      const card = drawCard(owned);
+      cards.push(card);
+      if (card.isNew) owned.push(card.id);
+    }
+    setWinSummary({ stars, coins, cards, milestone, bonus: hard.pack });
+    update(prev => {
+      let next = grant(grant(prev, hard.pack), { coins: coins + cards.filter(c => !c.isNew).length * REPEAT_COINS });
+      if (milestone) next = grant(next, MILESTONE_PACK);
+      next = {
+        ...next,
+        cards: [...new Set([...next.cards, ...cards.map(c => c.id)])],
+        unlockedLevel: Math.max(prev.unlockedLevel, Math.min(level + 1, LEVELS.length)),
+        bestScores: { ...prev.bestScores, [level]: Math.max(prev.bestScores[level] ?? 0, score) },
+        levelStars: { ...prev.levelStars, [level]: Math.max(prev.levelStars[level] ?? 0, stars) },
+        stats: { ...prev.stats, levelsCompleted: prev.stats.levelsCompleted + 1 },
         winStreak: prev.winStreak + 1,
-        starChest: prev.starChest + stars + bonus.stars,
-        townStars: prev.townStars + stars + bonus.stars,
+        starChest: prev.starChest + stars + hard.stars,
+        townStars: prev.townStars + stars + hard.stars,
       };
-      next = bumpEvent(bumpEvent(next, 'stars', stars + bonus.stars), 'levels', 1);
-      saveProgress(next);
-      return next;
+      return bumpEvent(bumpEvent(next, 'stars', stars + hard.stars), 'levels', 1);
     });
-  }, [state.gameStatus, state.level, state.score, state.moves, state.winMoves]);
+  }, [state, progress.cards, update]);
 
-  // Finale: fire one leftover move as a rocket every ~0.35 s
+  // Finale: a beat to see the cleared goals, a beat to see the rockets, then the blast
   useEffect(() => {
     if (state.gameStatus !== 'finale' || state.animating) return;
-    const t = setTimeout(() => dispatch({ type: 'FINALE_STEP' }), 350);
+    const t = setTimeout(() => dispatch({ type: 'FINALE_STEP' }), state.finaleArmed ? 650 : 400);
     return () => clearTimeout(t);
-  }, [state.gameStatus, state.animating, state.moves]);
+  }, [state.gameStatus, state.animating, state.finaleArmed]);
 
-  // Fold each move's stats event (cells cleared, power-ups fired, combos, etc.)
-  // into the lifetime stats used by the achievements system. `seq` guards against
-  // re-processing the same delta on extra renders.
+  // Fold each move's stats event into the lifetime stats, once per `seq`
   const lastStatsSeqRef = useRef(0);
   useEffect(() => {
-    const delta = state.statsDelta;
-    if (!delta || delta.seq === lastStatsSeqRef.current) return;
-    lastStatsSeqRef.current = delta.seq;
-    setProgress(prev => {
+    const d = state.statsDelta;
+    if (!d || d.seq === lastStatsSeqRef.current) return;
+    lastStatsSeqRef.current = d.seq;
+    update(prev => {
+      const s = prev.stats;
       let next: GameProgress = {
         ...prev,
         stats: {
-          ...prev.stats,
-          totalScore: prev.stats.totalScore + delta.scoreGained,
-          totalCellsCleared: prev.stats.totalCellsCleared + delta.cellsCleared,
-          powerUpsActivated: prev.stats.powerUpsActivated + delta.powerUpsActivated,
-          combosTriggered: prev.stats.combosTriggered + delta.combosTriggered,
-          cratesDestroyed: prev.stats.cratesDestroyed + delta.cratesDestroyed,
-          iceBroken: prev.stats.iceBroken + delta.iceBroken,
-          balloonsPopped: prev.stats.balloonsPopped + delta.balloonsPopped,
-          ducksRescued: prev.stats.ducksRescued + delta.ducksRescued,
-          bestCombo: Math.max(prev.stats.bestCombo, delta.comboReached),
+          ...s,
+          totalScore: s.totalScore + d.scoreGained,
+          totalCellsCleared: s.totalCellsCleared + d.cellsCleared,
+          powerUpsActivated: s.powerUpsActivated + d.powerUpsActivated,
+          combosTriggered: s.combosTriggered + d.combosTriggered,
+          cratesDestroyed: s.cratesDestroyed + d.cratesDestroyed,
+          iceBroken: s.iceBroken + d.iceBroken,
+          balloonsPopped: s.balloonsPopped + d.balloonsPopped,
+          ducksRescued: s.ducksRescued + d.ducksRescued,
+          birdsFreed: s.birdsFreed + d.birdsFreed,
+          bottlesCollected: s.bottlesCollected + d.bottlesCollected,
+          conesCollected: s.conesCollected + d.conesCollected,
+          bestCombo: Math.max(s.bestCombo, d.comboReached),
         },
       };
-      next = bumpEvent(next, 'powerUps', delta.powerUpsActivated);
-      next = bumpEvent(next, 'balloons', delta.balloonsPopped);
-      next = bumpEvent(next, 'crates', delta.cratesDestroyed);
-      next = bumpEvent(next, 'ducks', delta.ducksRescued);
-      next = bumpEvent(next, 'combos', delta.combosTriggered);
-      saveProgress(next);
+      const tracked: [EventKind, number][] = [
+        ['powerUps', d.powerUpsActivated], ['balloons', d.balloonsPopped], ['crates', d.cratesDestroyed], ['ducks', d.ducksRescued],
+        ['combos', d.combosTriggered], ['birds', d.birdsFreed], ['bottles', d.bottlesCollected],
+      ];
+      tracked.forEach(([kind, n]) => { next = bumpEvent(next, kind, n); });
       return next;
     });
-  }, [state.statsDelta]);
+  }, [state.statsDelta, update]);
 
-  // Achievement queue: whenever the lifetime stats cross a threshold, unlock the
-  // achievement, persist it, and queue a toast for the UI to show one at a time.
+  // Unlock achievements whenever the progress crosses a threshold; toasts are shown one at a time
   const [achievementQueue, setAchievementQueue] = useState<AchievementDef[]>([]);
   useEffect(() => {
     const newIds = findNewlyUnlocked(progress);
     if (newIds.length === 0) return;
-    setProgress(prev => {
+    update(prev => {
       const stillNew = newIds.filter(id => !prev.achievements.includes(id));
-      if (stillNew.length === 0) return prev;
-      const next: GameProgress = { ...prev, achievements: [...prev.achievements, ...stillNew] };
-      saveProgress(next);
-      return next;
+      return stillNew.length ? { ...prev, achievements: [...prev.achievements, ...stillNew] } : prev;
     });
-    setAchievementQueue(q => {
-      const known = new Set(q.map(a => a.id));
-      const additions = newIds
-        .filter(id => !known.has(id))
-        .map(id => ACHIEVEMENTS.find(a => a.id === id))
-        .filter((a): a is AchievementDef => !!a);
-      return additions.length ? [...q, ...additions] : q;
-    });
-  }, [progress]);
-
-  const dismissAchievementToast = useCallback(() => {
-    setAchievementQueue(q => q.slice(1));
-  }, []);
+    setAchievementQueue(q => [...q, ...ACHIEVEMENTS.filter(a => newIds.includes(a.id) && !q.some(x => x.id === a.id))]);
+  }, [progress, update]);
+  const dismissAchievementToast = useCallback(() => setAchievementQueue(q => q.slice(1)), []);
 
   // ── Daily login reward ──
   const canClaimDaily = isClaimAvailable(progress.dailyReward);
   const dailyOffer = getDailyOffer(progress.dailyReward);
-  const claimDailyReward = useCallback(() => {
-    setProgress(prev => {
-      if (!isClaimAvailable(prev.dailyReward)) return prev;
-      const offer = getDailyOffer(prev.dailyReward);
-      const next: GameProgress = {
-        ...prev,
-        boosters: {
-          hammer: prev.boosters.hammer + offer.hammer,
-          extraMoves: prev.boosters.extraMoves + offer.extraMoves,
-          colorBomb: prev.boosters.colorBomb + offer.colorBomb,
-        },
-        dailyReward: { lastClaimedDate: todayKey(), streak: offer.streak },
-      };
-      saveProgress(next);
-      return next;
-    });
-  }, []);
+  const claimDailyReward = () => update(prev => {
+    if (!isClaimAvailable(prev.dailyReward)) return prev;
+    const offer = getDailyOffer(prev.dailyReward);
+    return { ...grant(prev, offer.pack), dailyReward: { lastClaimedDate: todayKey(), streak: offer.streak } };
+  });
+
+  const spendBooster = (b: BoosterType) => update(prev =>
+    (prev.boosters[b] > 0 ? { ...prev, boosters: { ...prev.boosters, [b]: prev.boosters[b] - 1 } } : prev));
 
   const tapCell = (row: number, col: number) => {
-    // The hammer is paid for when it actually lands — arming it and then
-    // cancelling, or tapping a duck, used to waste one.
-    const cell = state.board[row]?.[col];
-    const hammerHits = state.activeBooster === 'hammer' && state.gameStatus === 'playing' && !state.animating && !!cell
-      && (cell.color !== null || ['crate', 'balloon', 'stone', 'firework'].includes(cell.type));
-    if (hammerHits) {
-      setProgress(prev => {
-        if (prev.boosters.hammer <= 0) return prev;
-        const next = { ...prev, boosters: { ...prev.boosters, hammer: prev.boosters.hammer - 1 } };
-        saveProgress(next);
-        return next;
-      });
-    }
+    // A booster is paid for when it lands, so arming and cancelling one is free
+    const b = state.activeBooster;
+    if (b && state.gameStatus === 'playing' && !state.animating && boosterWorksOn(b, state.board[row]?.[col])) spendBooster(b);
     dispatch({ type: 'TAP_CELL', row, col });
   };
 
-  /**
-   * Leaving a level that was lost, or abandoning one after the first move,
-   * ends the win streak (otherwise quitting a bad board would keep it alive).
-   */
-  const breakStreakIfAbandoned = () => {
-    const config = LEVELS[state.level - 1];
-    const started = !state.preLevel && !!config && (state.moves < config.moves || state.score > 0 || state.continuesUsed > 0);
-    const abandoned = state.gameStatus === 'lost' || (state.gameStatus === 'playing' && started);
-    if (!abandoned) return;
-    setProgress(prev => {
-      if (prev.winStreak === 0) return prev;
-      const next = { ...prev, winStreak: 0 };
-      saveProgress(next);
-      return next;
-    });
+  const useBooster = (booster: BoosterType) => {
+    if (progress.boosters[booster] <= 0 || state.gameStatus !== 'playing' || state.animating || state.preLevel) return;
+    if (booster === 'dice') spendBooster(booster);
+    dispatch({ type: 'ACTIVATE_BOOSTER', booster });
+  };
+  const cancelBooster = () => dispatch({ type: 'CANCEL_BOOSTER' });
+
+  // ── Lives ──
+  /** Leaving now would count as a loss: the level is lost, or under way. */
+  const wouldLose = state.gameStatus === 'lost'
+    || (state.gameStatus === 'playing' && !state.preLevel && (state.score > 0 || state.continuesUsed > 0));
+
+  /** Charges a loss if there is one; returns the lives left. */
+  const settleAttempt = (): number => {
+    const lives = wouldLose ? loseLife(progress.lives) : progress.lives;
+    if (wouldLose) update(prev => ({ ...prev, winStreak: 0, lives: loseLife(prev.lives) }));
+    return livesNow(lives).count;
   };
 
-  const nextLevel = useCallback(() => {
-    dispatch({ type: 'NEXT_LEVEL' });
-  }, []);
-
-  const restartLevel = () => {
-    breakStreakIfAbandoned();
-    dispatch({ type: 'RESTART_LEVEL' });
+  /** Opens a level; without lives goes to the menu instead and returns false. */
+  const gotoLevel = (level: number): boolean => {
+    const ok = settleAttempt() > 0;
+    dispatch(ok ? { type: 'GOTO_LEVEL', level } : { type: 'GOTO_MENU' });
+    return ok;
   };
+  const nextLevel = () => gotoLevel(state.level + 1);
+  const restartLevel = () => gotoLevel(state.level);
+
+  const gotoMenu = () => {
+    // Leaving during the finale would lose the win
+    if (state.gameStatus === 'finale') return;
+    settleAttempt();
+    dispatch({ type: 'GOTO_MENU' });
+  };
+
+  const buyLives = () => update(prev => (prev.coins >= LIVES_PRICE && livesNow(prev.lives).count < MAX_LIVES
+    ? { ...prev, coins: prev.coins - LIVES_PRICE, lives: { count: MAX_LIVES, since: 0 } } : prev));
+
+  const buyItem = (item: StartBooster | BoosterType) => update(prev => {
+    const offer = PRICES.find(x => x.item === item);
+    if (!offer || prev.coins < offer.price) return prev;
+    return grant({ ...prev, coins: prev.coins - offer.price }, { [item]: offer.amount });
+  });
 
   /** Free power-ups the next level starts with, from the current win streak. */
   const streakPowerUps = streakGift(progress.winStreak);
 
-  /**
-   * Closes the pre-level screen: places the streak gift plus the boosters the
-   * player picked (each one taken from the inventory).
-   */
+  /** Closes the start window: places the streak gift plus the power-ups the player picked. */
   const beginLevel = (picked: StartBooster[]) => {
     const usable = picked.filter(b => progress.startBoosters[b] > 0);
-    if (usable.length) {
-      setProgress(prev => {
-        const sb = { ...prev.startBoosters };
-        usable.forEach(b => { sb[b] = Math.max(0, sb[b] - 1); });
-        const next = { ...prev, startBoosters: sb };
-        saveProgress(next);
-        return next;
-      });
-    }
+    if (usable.length) update(prev => {
+      const startBoosters = { ...prev.startBoosters };
+      usable.forEach(b => { startBoosters[b] = Math.max(0, startBoosters[b] - 1); });
+      return { ...prev, startBoosters };
+    });
     dispatch({ type: 'BEGIN_LEVEL', powerUps: [...streakPowerUps, ...usable] });
   };
 
-  /**
-   * Builds one town item if there are enough stars. Returns the district
-   * reward when this item finished a district, otherwise null.
-   */
-  const buildTownItem = (id: string): ReturnType<typeof areaReward> | null => {
+  /** Builds one town item; returns the district reward when it finished a district. */
+  const buildTownItem = (id: string): RewardPack | null => {
     const item = ALL_TOWN_ITEMS.find(it => it.id === id);
     if (!item || progress.townBuilt.includes(id) || progress.townStars < item.cost) return null;
-    const built = [...progress.townBuilt, id];
     const areaIdx = TOWN.findIndex(a => a.items.some(it => it.id === id));
-    const done = isAreaDone(TOWN[areaIdx], built);
-    const reward = done ? areaReward(areaIdx) : null;
-    setProgress(prev => {
+    const reward = isAreaDone(TOWN[areaIdx], [...progress.townBuilt, id]) ? areaReward(areaIdx) : null;
+    update(prev => {
       if (prev.townBuilt.includes(id) || prev.townStars < item.cost) return prev;
-      let next: GameProgress = { ...prev, townStars: prev.townStars - item.cost, townBuilt: [...prev.townBuilt, id] };
-      if (reward) next = grant(next, reward);
-      saveProgress(next);
-      return next;
+      const next: GameProgress = { ...prev, townStars: prev.townStars - item.cost, townBuilt: [...prev.townBuilt, id] };
+      return reward ? grant(next, reward) : next;
     });
     return reward;
   };
 
   const weeklyEvent = currentEventState(progress.weeklyEvent);
   const weeklyEventDef = eventForWeek(weeklyEvent.week);
-  const claimWeeklyEvent = (): boolean => {
-    if (weeklyEvent.claimed || weeklyEvent.progress < weeklyEventDef.goal) return false;
-    setProgress(prev => {
+  const claimWeeklyEvent = (): RewardPack | null => {
+    if (weeklyEvent.claimed || weeklyEvent.progress < weeklyEventDef.goal) return null;
+    update(prev => {
       const ev = currentEventState(prev.weeklyEvent);
       if (ev.claimed || ev.progress < eventForWeek(ev.week).goal) return prev;
-      const next = { ...grant(prev, EVENT_REWARD), townStars: prev.townStars + EVENT_REWARD.townStars, weeklyEvent: { ...ev, claimed: true } };
-      saveProgress(next);
-      return next;
+      return { ...grant(prev, EVENT_REWARD), townStars: prev.townStars + EVENT_TOWN_STARS, weeklyEvent: { ...ev, claimed: true } };
     });
-    return true;
+    return EVENT_REWARD;
   };
 
   /** Opens one star chest if enough stars are collected; returns what it gave. */
-  const openStarChest = (): ChestReward | null => {
+  const openStarChest = (): RewardPack | null => {
     if (progress.starChest < STAR_CHEST_GOAL) return null;
     const reward = chestReward(progress.chestsOpened + 1);
-    setProgress(prev => {
-      if (prev.starChest < STAR_CHEST_GOAL) return prev;
-      const next: GameProgress = {
-        ...prev,
-        starChest: prev.starChest - STAR_CHEST_GOAL,
-        chestsOpened: prev.chestsOpened + 1,
-        boosters: {
-          hammer: prev.boosters.hammer + reward.hammer,
-          extraMoves: prev.boosters.extraMoves + reward.extraMoves,
-          colorBomb: prev.boosters.colorBomb + reward.colorBomb,
-        },
-        startBoosters: {
-          rocket: prev.startBoosters.rocket + reward.rocket,
-          bomb: prev.startBoosters.bomb + reward.bomb,
-          disco: prev.startBoosters.disco + reward.disco,
-        },
-      };
-      saveProgress(next);
-      return next;
-    });
+    update(prev => (prev.starChest < STAR_CHEST_GOAL ? prev
+      : { ...grant(prev, reward), starChest: prev.starChest - STAR_CHEST_GOAL, chestsOpened: prev.chestsOpened + 1 }));
     return reward;
   };
 
-  const startGame = useCallback(() => {
-    dispatch({ type: 'START_GAME' });
-  }, []);
-
-  const gotoLevel = (level: number) => {
-    if (state.gameStatus !== 'idle') breakStreakIfAbandoned();
-    dispatch({ type: 'GOTO_LEVEL', level });
+  /** Pays out a finished card set. */
+  const claimCardSet = (id: string): RewardPack | null => {
+    const set = CARD_SETS.find(s => s.id === id);
+    if (!set || progress.setsClaimed.includes(id) || !isSetDone(set, progress.cards)) return null;
+    update(prev => (prev.setsClaimed.includes(id) ? prev : { ...grant(prev, SET_REWARD), setsClaimed: [...prev.setsClaimed, id] }));
+    return SET_REWARD;
   };
 
-  const resetProgress = useCallback(() => {
+  const resetProgress = () => {
     clearProgress();
     setProgress(loadProgress());
-  }, []);
-
-  const useBooster = useCallback((booster: BoosterType) => {
-    // Read current count directly from progress state (closure) — no setter needed for the guard
-    // The hammer only arms here; it is charged in tapCell when it hits
-    if (booster !== 'hammer') setProgress(prev => {
-      if (prev.boosters[booster] <= 0) return prev;
-      const next: GameProgress = {
-        ...prev,
-        boosters: { ...prev.boosters, [booster]: prev.boosters[booster] - 1 },
-      };
-      saveProgress(next);
-      return next;
-    });
-    // dispatch OUTSIDE the updater (side-effects must not live inside setState callbacks)
-    dispatch({ type: 'ACTIVATE_BOOSTER', booster, extraMovesCount: 3 });
-  }, []);
-
-  // One "+5 moves" rescue per attempt, paid for with an ⌛ booster. Running out
-  // of moves one match short is the moment players quit, so it is worth a lot
-  // to let them buy their way back in instead of losing the whole board.
-  const canUseSecondChance =
-    state.gameStatus === 'lost' &&
-    state.continuesUsed < 1 &&
-    progress.boosters.extraMoves > 0;
-
-  const useSecondChance = useCallback(() => {
-    // Read the count from the rendered state: a setProgress updater does not run
-    // synchronously, so it cannot decide whether to dispatch.
-    if (progress.boosters.extraMoves <= 0) return;
-    setProgress(prev => {
-      if (prev.boosters.extraMoves <= 0) return prev;
-      const next: GameProgress = {
-        ...prev,
-        boosters: { ...prev.boosters, extraMoves: prev.boosters.extraMoves - 1 },
-      };
-      saveProgress(next);
-      return next;
-    });
-    dispatch({ type: 'SECOND_CHANCE' });
-  }, [progress.boosters.extraMoves]);
-
-  const markTutorialSeen = useCallback(() => {
-    setProgress(prev => {
-      if (prev.tutorialSeen) return prev;
-      const next: GameProgress = { ...prev, tutorialSeen: true };
-      saveProgress(next);
-      return next;
-    });
-  }, []);
-
-  const gotoMenu = () => {
-    // Leaving during the finale would lose the win: finish it instead.
-    if (state.gameStatus === 'finale') { dispatch({ type: 'TAP_CELL', row: 0, col: 0 }); return; }
-    breakStreakIfAbandoned();
-    dispatch({ type: 'GOTO_MENU' });
   };
 
-  const cancelBooster = useCallback(() => {
-    dispatch({ type: 'CANCEL_BOOSTER' });
-  }, []);
+  // ── Out of moves: five more for coins ──
+  const secondChancePrice = continuePrice(state.continuesUsed);
+  const canUseSecondChance = state.gameStatus === 'lost' && progress.coins >= secondChancePrice;
+  const useSecondChance = () => {
+    if (!canUseSecondChance) return;
+    update(prev => ({ ...prev, coins: Math.max(0, prev.coins - secondChancePrice) }));
+    dispatch({ type: 'SECOND_CHANCE' });
+  };
+
+  const markTutorialSeen = useCallback(() => update(prev => (prev.tutorialSeen ? prev : { ...prev, tutorialSeen: true })), [update]);
 
   return {
-    state,
-    tapCell,
-    nextLevel,
-    restartLevel,
-    startGame,
-    gotoMenu,
-    gotoLevel,
-    totalLevels: LEVELS.length,
-    progress,
-    resetProgress,
-    calculateStars,
-    useBooster,
-    cancelBooster,
-    canUseSecondChance,
-    useSecondChance,
-    markTutorialSeen,
-    secondChanceMoves: SECOND_CHANCE_MOVES,
-    achievements: ACHIEVEMENTS,
-    achievementToast: achievementQueue[0] ?? null,
-    dismissAchievementToast,
-    canClaimDaily,
-    dailyOffer,
-    claimDailyReward,
-    beginLevel,
-    streakPowerUps,
-    startBoosterTypes: START_BOOSTERS,
-    openStarChest,
-    starChestGoal: STAR_CHEST_GOAL,
-    buildTownItem,
-    weeklyEvent,
-    weeklyEventDef,
-    claimWeeklyEvent,
+    state, progress, winSummary, totalLevels: LEVELS.length,
+    tapCell, nextLevel, restartLevel, gotoMenu, gotoLevel, wouldLose, resetProgress, beginLevel,
+    useBooster, cancelBooster, buyItem, buyLives,
+    canUseSecondChance, useSecondChance, secondChancePrice, markTutorialSeen,
+    achievements: ACHIEVEMENTS, achievementToast: achievementQueue[0] ?? null, dismissAchievementToast,
+    canClaimDaily, dailyOffer, claimDailyReward,
+    streakPowerUps, startBoosterTypes: START_BOOSTERS,
+    openStarChest, buildTownItem, weeklyEvent, weeklyEventDef, claimWeeklyEvent, claimCardSet,
   };
 }
+
+export type Game = ReturnType<typeof useGame>;

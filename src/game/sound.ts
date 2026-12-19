@@ -234,10 +234,22 @@ export function playBonus() {
   play('bonus', (b, t) => [0, 3, 5].forEach((s, i) => bell(b, t + i * 0.08, note(s), 0.22, 0.5)));
 }
 
-export interface ObstacleSounds { crate: number; ice: number; balloon: number; duck: number }
+export interface ObstacleSounds { crate: number; ice: number; balloon: number; duck: number; bird?: number; glass?: number }
 
 /** What the move did to the obstacles; each kind has its own material. */
-export function playObstacles({ crate, ice, balloon, duck }: ObstacleSounds) {
+export function playObstacles({ crate, ice, balloon, duck, bird = 0, glass = 0 }: ObstacleSounds) {
+  if (bird > 0) play('bird', (b, t) => {
+    // Chirps: quick upward slides, one per bird
+    for (let i = 0; i < Math.min(bird, 4); i++) {
+      const at = t + 0.04 + i * 0.08;
+      tone(b, { at, length: 0.05, from: 2300 * vary(0.2), to: 3500, volume: 0.16 });
+      tone(b, { at: at + 0.055, length: 0.06, from: 2900, to: 2100, volume: 0.13 });
+    }
+  });
+  if (glass > 0) play('glass', (b, t) => {
+    // Clinking glass
+    for (let i = 0; i < Math.min(glass, 4); i++) bell(b, t + 0.02 + i * 0.07, note(12 + i * 2), 0.12, 0.28);
+  });
   if (crate > 0) play('crate', (b, t) => {
     // Splintering wood: a few dry, resonant cracks
     for (let i = 0; i < 4; i++) {

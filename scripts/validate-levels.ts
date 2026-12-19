@@ -17,16 +17,14 @@ const MIN_WIN = 0.15;
 /** Past this, the level is a formality — fine early, suspicious later. */
 const MAX_WIN = 0.995;
 const TRIVIAL_AFTER_LEVEL = 20;
-/** Boards that run out of legal moves this often are badly configured. */
-const MAX_STUCK = 0.1;
+/** Boards reshuffled more often than this per attempt are badly laid out. */
+const MAX_SHUFFLES = 1.5;
 
 interface Row {
   lvl: number;
   name: string;
   rate: number;
-  stuck: number;
-  needed: number;
-  cells: number;
+  shuffles: number;
 }
 
 function main() {
@@ -38,14 +36,12 @@ function main() {
 
   const rows: Row[] = [];
   for (const level of LEVELS) {
-    const { rate, stuckRate } = winRate(level, trials);
+    const { rate, shuffles } = winRate(level, trials);
     rows.push({
       lvl: level.level,
       name: level.name,
       rate,
-      stuck: stuckRate,
-      needed: Object.values(level.targets).reduce((a, b) => a + (b ?? 0), 0),
-      cells: level.rows * level.cols,
+      shuffles,
     });
     if (level.level % 20 === 0) process.stdout.write(`  …${level.level}/${LEVELS.length}\n`);
   }
@@ -53,10 +49,10 @@ function main() {
   const failures: string[] = [];
   for (const r of rows) {
     if (r.rate < MIN_WIN) {
-      failures.push(`level ${r.lvl} "${r.name}": win-rate ${(r.rate * 100).toFixed(0)}% is below the ${MIN_WIN * 100}% floor — needs ${r.needed} cells cleared on a ${r.cells}-cell board`);
+      failures.push(`level ${r.lvl} "${r.name}": win-rate ${(r.rate * 100).toFixed(0)}% is below the ${MIN_WIN * 100}% floor`);
     }
-    if (r.stuck > MAX_STUCK) {
-      failures.push(`level ${r.lvl} "${r.name}": board dead-ends in ${(r.stuck * 100).toFixed(0)}% of runs`);
+    if (r.shuffles > MAX_SHUFFLES) {
+      failures.push(`level ${r.lvl} "${r.name}": ${r.shuffles.toFixed(1)} reshuffles per attempt`);
     }
     if (r.lvl > TRIVIAL_AFTER_LEVEL && r.rate > MAX_WIN) {
       failures.push(`level ${r.lvl} "${r.name}": win-rate ${(r.rate * 100).toFixed(0)}% — too trivial for this point in the campaign`);

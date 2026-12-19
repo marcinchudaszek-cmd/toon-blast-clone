@@ -13,8 +13,8 @@ const SPACING = 92;      // vertical distance between level nodes
 const TOP_PAD = 40;
 const BOTTOM_PAD = 60;
 const NODE = 52;
-const TRACK_WIDTH = 320;
-const AMPLITUDE = 92;    // how far the path swings left/right
+const TRACK_WIDTH = 290;
+const AMPLITUDE = 88;    // how far the path swings left/right
 
 /** Boss levels get a bigger, crowned node so the campaign has visible landmarks. */
 const isBoss = (lvl: number, total: number) => lvl % 25 === 0 || lvl === total;
@@ -93,7 +93,7 @@ export const LevelMap: React.FC<LevelMapProps> = ({
   }, [clampedUnlocked]);
 
   return (
-    <div ref={scrollRef} className="overflow-y-auto flex-1 px-2 py-2">
+    <div ref={scrollRef} className="overflow-y-auto flex-1 min-h-0 py-2 rounded-2xl bg-[#17336f]">
       <div className="relative mx-auto" style={{ width: TRACK_WIDTH, height }}>
         <svg
           className="absolute inset-0 pointer-events-none"

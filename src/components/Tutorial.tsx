@@ -1,10 +1,9 @@
 import React from 'react';
+import { Beagle } from './icons/UiIcons';
 
 export interface TutorialStep {
   title: string;
   body: string;
-  /** Board cell to point at, when the step is about a specific move. */
-  highlight?: { row: number; col: number };
 }
 
 interface TutorialProps {
@@ -66,7 +65,7 @@ export const Tutorial: React.FC<TutorialProps> = ({ step, index, total, spotligh
       <div
         className={`absolute left-1/2 -translate-x-1/2 w-[88%] max-w-sm ${cardOnTop ? 'top-8' : 'bottom-10'}`}
       >
-        <div className="bg-gradient-to-b from-indigo-600 to-indigo-900 rounded-3xl border-b-4 border-indigo-950 shadow-2xl p-5 animate-bounce-in">
+        <div className="panel p-5 animate-pop-in relative">
           <div className="flex items-center gap-1.5 mb-2">
             {Array.from({ length: total }, (_, i) => (
               <span
@@ -78,13 +77,14 @@ export const Tutorial: React.FC<TutorialProps> = ({ step, index, total, spotligh
             ))}
           </div>
 
-          <h3 className="text-white font-black text-lg leading-tight">{step.title}</h3>
+          <div className="absolute -top-14 right-3"><Beagle size={72} /></div>
+          <h3 className="toon-text text-xl leading-tight">{step.title}</h3>
           <p className="text-white/80 text-sm mt-1.5 leading-snug">{step.body}</p>
 
           <div className="flex gap-2 mt-4">
             <button
               onClick={onNext}
-              className="flex-1 bg-gradient-to-b from-yellow-300 to-orange-500 text-orange-950 font-black py-2.5 rounded-2xl border-b-4 border-orange-700 active:scale-95 transition-transform"
+              className="btn btn-green flex-1 text-lg py-2.5"
             >
               {isLast ? 'Gramy!' : 'Dalej →'}
             </button>

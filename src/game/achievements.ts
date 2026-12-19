@@ -106,6 +106,27 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     isUnlocked: p => p.stats.ducksRescued >= 20,
   },
   {
+    id: 'bird_friend',
+    emoji: '🐦',
+    title: 'Przyjaciel ptaków',
+    description: 'Wypuść łącznie 100 ptaszków.',
+    isUnlocked: p => p.stats.birdsFreed >= 100,
+  },
+  {
+    id: 'ice_cream_lover',
+    emoji: '🍦',
+    title: 'Lodożerca',
+    description: 'Zbierz łącznie 60 lodów z lodówek.',
+    isUnlocked: p => p.stats.conesCollected >= 60,
+  },
+  {
+    id: 'collector',
+    emoji: '🃏',
+    title: 'Kolekcjoner',
+    description: 'Zbierz pierwszy cały zestaw kart.',
+    isUnlocked: p => p.setsClaimed.length >= 1,
+  },
+  {
     id: 'dedicated',
     emoji: '📅',
     title: 'Stały bywalec',

@@ -1,27 +1,31 @@
 # ToonBlast
 
 Kolorowa gra logiczna typu *blast* (klikasz grupy stykających się klocków w tym
-samym kolorze) na 160 poziomów. React + TypeScript + Vite + Tailwind, pakowana
-na Androida przez Capacitor.
+samym kolorze) na 240 poziomów. React + TypeScript + Vite + Tailwind, pakowana
+na Androida przez Capacitor. Grafika, postacie (beagle Benek) i dźwięki są
+własne; układ i tempo wzorowane na klasycznych grach tego typu.
 
 ## Rozgrywka
 
-- Stuknij grupę 2+ klocków tego samego koloru, żeby je zbić
-- 4 klocki → 🚀 rakieta · 5 → 💣 bomba · 7+ → 🪩 kula disco
-- Symbol na klockach pokazuje, jaki power-up da grupa; power-up powstaje
-  w **stukniętym polu** i spada razem z planszą
-- Kula disco zbiera klocki **swojego koloru** (gdy go już nie ma — najczęstszego)
-- **Reakcja łańcuchowa**: power-up trafiony wybuchem też odpala
-- **Petardy**: zbicie klocków obok odpala 3 pociski, które same lecą w cele
-  poziomu; ubytki dosypują się z góry
-- Dwa power-upy obok siebie tworzą **mega combo** (np. rakieta + rakieta czyści
-  oba wiersze i obie kolumny, disco + disco całą planszę)
-- Przeszkody: skrzynie (kruszą się od sąsiedztwa), lód (topnieje od sąsiedztwa)
-  i **kamienie** — odporne na sąsiedztwo, ustępują wyłącznie bezpośredniemu
-  trafieniu power-upem. Disco ich nie rusza, bo wybiera cele po kolorze
-- Boostery: młotek, +3 ruchy, color bomb; odnawiane co 5 poziomów
-- Gdy skończą się ruchy, można dograć 5 za boostera ⌛ (raz na podejście)
-- Osiągnięcia, statystyki, codzienne nagrody ze streakiem
+- Stuknij grupę 2+ klocków tego samego koloru, żeby je zbić; każdy kolor ma
+  własny symbol (serce, łapka, koniczyna, słońce, klejnot, kość)
+- 5 klocków → 🚀 rakieta (pozioma albo pionowa) · 7 → 💣 bomba · 9+ → 🪩 kula
+  w kolorze grupy; symbol na klockach pokazuje, co powstanie
+- Stykające się power-upy wybuchają razem (mega combo); wybuch odpala kolejne
+- Cele to głównie przeszkody: skrzynie, lód, balony, kaczki (spływają do wody),
+  skrzynki z butelkami w kolorach, lodówki z lodami (2×2), kamienie
+  i ptaszki na drutach (przesuwają się o pole co ruch, klocki spadają za nimi)
+- Petardy same lecą w cele poziomu
+- Po zdobyciu celu niewykorzystane ruchy zamieniają się w rakiety
+- Dopalacze w poziomie (nie zużywają ruchu): młotek, rękawica (rząd),
+  kowadło (kolumna), kostka (mieszanie); na start: rakieta, bomba, kula
+- Seria zwycięstw daje darmowe power-upy na start kolejnego poziomu
+- 5 serc (jedno odnawia się co 20 minut), monety zdobywane tylko grą,
+  +5 ruchów za monety po przegranej
+- Ekran główny: sklep za monety z gry, album 72 kart w 8 zestawach,
+  miasteczko budowane za gwiazdki, puchary i rekordy, codzienna nagroda,
+  tygodniowe wydarzenie, skrzynia gwiazdek
+- Brak zakupów za prawdziwe pieniądze i brak reklam
 
 ## Uruchomienie
 

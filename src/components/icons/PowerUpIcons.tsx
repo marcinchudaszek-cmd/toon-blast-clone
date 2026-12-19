@@ -1,4 +1,6 @@
 import React, { useId } from 'react';
+import { CellColor } from '../../game/types';
+import { COLOR_HEX } from './ThingIcons';
 
 /**
  * Hand-drawn power-up art.
@@ -12,6 +14,8 @@ import React, { useId } from 'react';
 interface IconProps {
   size: number;
   className?: string;
+  /** Color of the group the power-up came from; only the disco ball shows it. */
+  tint?: CellColor;
 }
 
 export const RocketIcon: React.FC<IconProps> = ({ size, className }) => {
@@ -87,15 +91,16 @@ export const BombIcon: React.FC<IconProps> = ({ size, className }) => {
   );
 };
 
-export const DiscoIcon: React.FC<IconProps> = ({ size, className }) => {
+export const DiscoIcon: React.FC<IconProps> = ({ size, className, tint }) => {
   const id = useId();
+  const c = tint ? COLOR_HEX[tint] : { light: '#f5d0fe', base: '#c084fc', dark: '#6b21a8', edge: '#4c1d95' };
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" className={className} aria-hidden="true">
       <defs>
         <radialGradient id={`${id}-ball`} cx="35%" cy="30%" r="75%">
-          <stop offset="0%" stopColor="#f5d0fe" />
-          <stop offset="40%" stopColor="#c084fc" />
-          <stop offset="100%" stopColor="#6b21a8" />
+          <stop offset="0%" stopColor={c.light} />
+          <stop offset="40%" stopColor={c.base} />
+          <stop offset="100%" stopColor={c.dark} />
         </radialGradient>
         <clipPath id={`${id}-clip`}>
           <circle cx="32" cy="34" r="23" />
@@ -106,7 +111,7 @@ export const DiscoIcon: React.FC<IconProps> = ({ size, className }) => {
       <path d="M32 12V4" stroke="#a1a1aa" strokeWidth="3" strokeLinecap="round" />
       <rect x="27" y="7" width="10" height="6" rx="2" fill="#71717a" />
 
-      <circle cx="32" cy="34" r="23" fill={`url(#${id}-ball)`} stroke="#4c1d95" strokeWidth="2.5" />
+      <circle cx="32" cy="34" r="23" fill={`url(#${id}-ball)`} stroke={c.edge} strokeWidth="2.5" />
 
       {/* mirror facets */}
       <g clipPath={`url(#${id}-clip)`} stroke="#ffffff" strokeOpacity="0.5" strokeWidth="1.5" fill="none">
@@ -125,21 +130,22 @@ export const DiscoIcon: React.FC<IconProps> = ({ size, className }) => {
   );
 };
 
-/** Four-point twinkle used as the "this cell is special" badge. */
-export const SparkleIcon: React.FC<IconProps> = ({ size, className }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" className={className} aria-hidden="true">
-    <path
-      d="M12 0l2.4 7.8L22 10.2l-7.6 2.4L12 24l-2.4-11.4L2 10.2l7.6-2.4z"
-      fill="#fef9c3"
-      stroke="#f59e0b"
-      strokeWidth="1.5"
-      strokeLinejoin="round"
-    />
+/** The rocket as it waits on the board: a nose on both ends, because it flies both ways. */
+export const LineRocketIcon: React.FC<IconProps> = ({ size, className }) => (
+  <svg width={size} height={size} viewBox="0 0 64 64" className={className} aria-hidden="true">
+    <g stroke="#5b1010" strokeWidth="2.5" strokeLinejoin="round">
+      <path d="M19 25 9 33v8l10-4zM45 25l10 8v8l-10-4z" fill="#ffb020" />
+      <path d="M19 20h26v24H19z" fill="#fff6e8" />
+      <path d="M19 21C20 11 26 5 32 1c6 4 12 10 13 20zM19 43c1 10 7 16 13 20 6-4 12-10 13-20z" fill="#f0443e" />
+    </g>
+    <path d="M19 27h26v10H19z" fill="#2b8df0" stroke="#5b1010" strokeWidth="2.5" />
+    <circle cx="32" cy="32" r="6.500" fill="#ffe066" stroke="#5b1010" strokeWidth="2.5" />
+    <path d="M27 12c1-2 3-4 4-5" stroke="#fff" strokeWidth="3" strokeLinecap="round" opacity="0.8" />
   </svg>
 );
 
 export const POWERUP_ICONS: Record<string, React.FC<IconProps>> = {
-  rocket: RocketIcon,
+  rocket: LineRocketIcon,
   bomb: BombIcon,
   disco: DiscoIcon,
 };

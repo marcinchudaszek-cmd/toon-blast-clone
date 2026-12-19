@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { GameSettings } from '../game/settings';
+import { Button, Window } from './Window';
 
 /** Rounded switch that reads as on/off at a glance, without any text label. */
 const Toggle: React.FC<{ on: boolean; onChange: () => void; label: string }> = ({ on, onChange, label }) => (
@@ -52,53 +53,40 @@ interface SettingsPanelProps {
   settings: GameSettings;
   onChange: (patch: Partial<GameSettings>) => void;
   onClose: () => void;
+  /** In a level: leave it. */
+  onQuit?: () => void;
+  /** In the menu: wipe all progress (asked twice). */
+  onReset?: () => void;
 }
 
-export const SettingsPanel: React.FC<SettingsPanelProps> = ({ settings, onChange, onClose }) => (
-  <div
-    className="fixed inset-0 z-50 flex items-center justify-center p-6 bg-black/60 backdrop-blur-sm"
-    onClick={onClose}
-  >
-    <div
-      className="w-full max-w-xs bg-gradient-to-b from-indigo-600 to-indigo-900 rounded-3xl border-b-4 border-indigo-950 shadow-2xl p-5"
-      onClick={e => e.stopPropagation()}
-    >
-      <div className="flex items-center justify-between mb-4">
-        <h2 className="text-white font-black text-lg">Ustawienia</h2>
-        <button
-          onClick={onClose}
-          className="w-8 h-8 rounded-full bg-white/15 text-white/80 hover:bg-white/25 font-bold"
-          aria-label="Zamknij ustawienia"
-        >
-          ×
-        </button>
+export const SettingsPanel: React.FC<SettingsPanelProps> = ({ settings, onChange, onClose, onQuit, onReset }) => {
+  const [sure, setSure] = useState(false);
+  const row = 'flex items-center justify-between bg-black/20 rounded-2xl px-4 py-3 mb-3';
+  return (
+    <Window title={onQuit ? 'Pauza' : 'Ustawienia'} onClose={onClose}>
+      <div className={row}>
+        <div className="flex items-center gap-3"><SpeakerIcon muted={!settings.sound} /><span className="text-white font-bold">Dźwięk</span></div>
+        <Toggle on={settings.sound} label="Dźwięk" onChange={() => onChange({ sound: !settings.sound })} />
       </div>
-
-      <div className="space-y-3">
-        <div className="flex items-center justify-between bg-white/10 rounded-2xl px-4 py-3">
-          <div className="flex items-center gap-3">
-            <SpeakerIcon muted={!settings.sound} />
-            <span className="text-white font-bold text-sm">Dźwięk</span>
-          </div>
-          <Toggle on={settings.sound} label="Dźwięk" onChange={() => onChange({ sound: !settings.sound })} />
-        </div>
-
-        <div className="flex items-center justify-between bg-white/10 rounded-2xl px-4 py-3">
-          <div className="flex items-center gap-3">
-            <VibrateIcon off={!settings.vibration} />
-            <span className="text-white font-bold text-sm">Wibracje</span>
-          </div>
-          <Toggle
-            on={settings.vibration}
-            label="Wibracje"
-            onChange={() => onChange({ vibration: !settings.vibration })}
-          />
-        </div>
+      <div className={row}>
+        <div className="flex items-center gap-3"><VibrateIcon off={!settings.vibration} /><span className="text-white font-bold">Wibracje</span></div>
+        <Toggle on={settings.vibration} label="Wibracje" onChange={() => onChange({ vibration: !settings.vibration })} />
       </div>
-
-      <p className="text-white/50 text-[11px] text-center mt-4 leading-snug">
-        Ustawienia zapisują się automatycznie na tym urządzeniu.
-      </p>
-    </div>
-  </div>
-);
+      {onQuit && (
+        <>
+          <Button onClick={onClose} className="py-3 text-xl mt-1"><span className="toon-text">Gram dalej</span></Button>
+          <Button color="red" onClick={onQuit} className="py-2 mt-3">Wyjdź z poziomu</Button>
+        </>
+      )}
+      {onReset && (sure ? (
+        <div className="field p-3 text-center">
+          <p className="font-bold text-sm mb-3">Usunąć wszystkie poziomy, gwiazdki, monety i karty? Tego nie da się cofnąć.</p>
+          <div className="flex gap-3">
+            <Button onClick={() => setSure(false)} className="flex-1 py-2">Nie</Button>
+            <Button color="red" onClick={() => { onReset(); onClose(); }} className="flex-1 py-2">Tak, usuń</Button>
+          </div>
+        </div>
+      ) : <button onClick={() => setSure(true)} className="text-white/75 text-sm underline py-2">Zacznij grę od nowa</button>)}
+    </Window>
+  );
+};

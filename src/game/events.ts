@@ -1,9 +1,11 @@
+import type { RewardPack } from './rewards';
+
 /**
  * Weekly event: one goal per calendar week (Monday to Sunday, local time),
  * rotating through a fixed list so every week feels different. Progress resets
  * with the week; the reward can be claimed once.
  */
-export type EventKind = 'powerUps' | 'balloons' | 'stars' | 'crates' | 'ducks' | 'levels' | 'combos';
+export type EventKind = 'powerUps' | 'balloons' | 'stars' | 'crates' | 'ducks' | 'levels' | 'combos' | 'birds' | 'bottles';
 
 export interface WeeklyEventDef {
   kind: EventKind;
@@ -21,6 +23,8 @@ export const WEEKLY_EVENTS: WeeklyEventDef[] = [
   { kind: 'ducks', icon: '🦆', title: 'Kaczy tydzień', description: 'Uratuj 15 kaczek', goal: 15 },
   { kind: 'levels', icon: '🏁', title: 'Maraton', description: 'Wygraj 10 poziomów', goal: 10 },
   { kind: 'combos', icon: '💥', title: 'Mistrz combo', description: 'Wywołaj 8 mega combo', goal: 8 },
+  { kind: 'birds', icon: '🐦', title: 'Ptasi tydzień', description: 'Wypuść 60 ptaszków', goal: 60 },
+  { kind: 'bottles', icon: '🍾', title: 'Sprzątanie butelek', description: 'Zbierz 60 butelek', goal: 60 },
 ];
 
 export interface EventState { week: number; progress: number; claimed: boolean }
@@ -49,4 +53,5 @@ export function currentEventState(saved: EventState | undefined, now = Date.now(
   return saved && saved.week === week ? saved : { week, progress: 0, claimed: false };
 }
 
-export const EVENT_REWARD = { hammer: 2, extraMoves: 2, colorBomb: 2, rocket: 2, bomb: 2, disco: 1, townStars: 10 };
+export const EVENT_REWARD: RewardPack = { coins: 200, hammer: 1, glove: 1, anvil: 1, rocket: 2, bomb: 2, disco: 1 };
+export const EVENT_TOWN_STARS = 10;

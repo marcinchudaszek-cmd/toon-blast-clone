@@ -11,9 +11,9 @@ import { useEffect, useRef } from 'react';
  * expects from the home screen.
  *
  * @param active   true while the player is inside a level
- * @param onBack   called when Back is pressed during a level
+ * @param onBack   called when Back is pressed during a level; returns true to stay in it
  */
-export function useBackButton(active: boolean, onBack: () => void): void {
+export function useBackButton(active: boolean, onBack: () => boolean): void {
   const onBackRef = useRef(onBack);
   onBackRef.current = onBack;
 
@@ -29,7 +29,10 @@ export function useBackButton(active: boolean, onBack: () => void): void {
     const handlePopState = () => {
       // The entry we pushed is already gone by the time this fires.
       pushedRef.current = false;
-      onBackRef.current();
+      if (onBackRef.current()) {
+        window.history.pushState({ toonblastLevel: true }, '');
+        pushedRef.current = true;
+      }
     };
 
     window.addEventListener('popstate', handlePopState);

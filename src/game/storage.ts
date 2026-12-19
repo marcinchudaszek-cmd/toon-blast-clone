@@ -1,4 +1,7 @@
 import type { EventState } from './events';
+import { Lives, MAX_LIVES } from './lives';
+import type { BoosterType, PowerUpType } from './types';
+import type { RewardPack } from './rewards';
 
 const STORAGE_KEY = 'toon-blast-progress';
 
@@ -11,6 +14,9 @@ export interface PlayerStats {
   iceBroken: number;
   balloonsPopped: number;
   ducksRescued: number;
+  birdsFreed: number;
+  bottlesCollected: number;
+  conesCollected: number;
   bestCombo: number;         // highest combo streak ever reached
   levelsCompleted: number;   // total level-win events (replays count)
 }
@@ -24,16 +30,16 @@ export interface GameProgress {
   unlockedLevel: number;
   bestScores: Record<number, number>;
   levelStars: Record<number, number>; // level -> best stars (1–3)
-  boosters: {
-    hammer: number;
-    extraMoves: number;
-    colorBomb: number;
-  };
+  boosters: Record<BoosterType, number>;
   stats: PlayerStats;
   achievements: string[]; // unlocked achievement ids
   dailyReward: DailyRewardState;
   tutorialSeen: boolean; // first-run coach marks have been shown
-  startBoosters: { rocket: number; bomb: number; disco: number }; // pre-level power-ups
+  startBoosters: Record<PowerUpType, number>; // pre-level power-ups
+  coins: number;
+  lives: Lives;
+  cards: string[];        // album cards owned
+  setsClaimed: string[];  // album sets already paid out
   winStreak: number;   // levels won in a row (gift power-ups on the next level)
   starChest: number;   // stars collected towards the next star chest
   chestsOpened: number;
@@ -51,6 +57,9 @@ const DEFAULT_STATS: PlayerStats = {
   iceBroken: 0,
   balloonsPopped: 0,
   ducksRescued: 0,
+  birdsFreed: 0,
+  bottlesCollected: 0,
+  conesCollected: 0,
   bestCombo: 0,
   levelsCompleted: 0,
 };
@@ -64,18 +73,25 @@ const DEFAULT: GameProgress = {
   unlockedLevel: 1,
   bestScores: {},
   levelStars: {},
-  boosters: { hammer: 3, extraMoves: 3, colorBomb: 3 },
+  boosters: { hammer: 3, glove: 3, anvil: 3, dice: 3 },
   stats: { ...DEFAULT_STATS },
   achievements: [],
   dailyReward: { ...DEFAULT_DAILY_REWARD },
   tutorialSeen: false,
   startBoosters: { rocket: 2, bomb: 2, disco: 1 },
+  coins: 200,
+  lives: { count: MAX_LIVES, since: 0 },
+  cards: [],
+  setsClaimed: [],
   winStreak: 0,
   starChest: 0,
   chestsOpened: 0,
   townStars: 0,
   townBuilt: [],
 };
+
+const num = (v: unknown, fallback: number): number => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
 
 export function loadProgress(): GameProgress {
   try {
@@ -86,23 +102,19 @@ export function loadProgress(): GameProgress {
       unlockedLevel: typeof p.unlockedLevel === 'number' ? p.unlockedLevel : 1,
       bestScores: typeof p.bestScores === 'object' && p.bestScores ? p.bestScores : {},
       levelStars: typeof p.levelStars === 'object' && p.levelStars ? p.levelStars : {},
+      // Until 2.0 there were other boosters: +3 moves became gloves, color bombs became anvils
       boosters: {
-        hammer:     typeof p.boosters?.hammer     === 'number' ? p.boosters.hammer     : DEFAULT.boosters.hammer,
-        extraMoves: typeof p.boosters?.extraMoves === 'number' ? p.boosters.extraMoves : DEFAULT.boosters.extraMoves,
-        colorBomb:  typeof p.boosters?.colorBomb  === 'number' ? p.boosters.colorBomb  : DEFAULT.boosters.colorBomb,
+        hammer: num(p.boosters?.hammer, DEFAULT.boosters.hammer),
+        glove: num(p.boosters?.glove, num(p.boosters?.extraMoves, DEFAULT.boosters.glove)),
+        anvil: num(p.boosters?.anvil, num(p.boosters?.colorBomb, DEFAULT.boosters.anvil)),
+        dice: num(p.boosters?.dice, DEFAULT.boosters.dice),
       },
-      stats: {
-        totalScore:        typeof p.stats?.totalScore        === 'number' ? p.stats.totalScore        : DEFAULT_STATS.totalScore,
-        totalCellsCleared: typeof p.stats?.totalCellsCleared === 'number' ? p.stats.totalCellsCleared : DEFAULT_STATS.totalCellsCleared,
-        powerUpsActivated: typeof p.stats?.powerUpsActivated === 'number' ? p.stats.powerUpsActivated : DEFAULT_STATS.powerUpsActivated,
-        combosTriggered:   typeof p.stats?.combosTriggered   === 'number' ? p.stats.combosTriggered   : DEFAULT_STATS.combosTriggered,
-        cratesDestroyed:   typeof p.stats?.cratesDestroyed   === 'number' ? p.stats.cratesDestroyed   : DEFAULT_STATS.cratesDestroyed,
-        iceBroken:         typeof p.stats?.iceBroken         === 'number' ? p.stats.iceBroken         : DEFAULT_STATS.iceBroken,
-        balloonsPopped:    typeof p.stats?.balloonsPopped    === 'number' ? p.stats.balloonsPopped    : 0,
-        ducksRescued:      typeof p.stats?.ducksRescued      === 'number' ? p.stats.ducksRescued      : 0,
-        bestCombo:         typeof p.stats?.bestCombo         === 'number' ? p.stats.bestCombo         : DEFAULT_STATS.bestCombo,
-        levelsCompleted:   typeof p.stats?.levelsCompleted   === 'number' ? p.stats.levelsCompleted   : DEFAULT_STATS.levelsCompleted,
-      },
+      coins: num(p.coins, DEFAULT.coins),
+      lives: { count: num(p.lives?.count, MAX_LIVES), since: num(p.lives?.since, 0) },
+      cards: strings(p.cards),
+      setsClaimed: strings(p.setsClaimed),
+      stats: Object.fromEntries((Object.keys(DEFAULT_STATS) as (keyof PlayerStats)[])
+        .map(k => [k, num(p.stats?.[k], 0)])) as unknown as PlayerStats,
       achievements: Array.isArray(p.achievements) ? p.achievements.filter((a: unknown) => typeof a === 'string') : [],
       dailyReward: {
         lastClaimedDate: typeof p.dailyReward?.lastClaimedDate === 'string' ? p.dailyReward.lastClaimedDate : null,
@@ -111,9 +123,9 @@ export function loadProgress(): GameProgress {
       // Existing players have already learned the game — don't coach them again.
       tutorialSeen: typeof p.tutorialSeen === 'boolean' ? p.tutorialSeen : true,
       startBoosters: {
-        rocket: typeof p.startBoosters?.rocket === 'number' ? p.startBoosters.rocket : DEFAULT.startBoosters.rocket,
-        bomb:   typeof p.startBoosters?.bomb   === 'number' ? p.startBoosters.bomb   : DEFAULT.startBoosters.bomb,
-        disco:  typeof p.startBoosters?.disco  === 'number' ? p.startBoosters.disco  : DEFAULT.startBoosters.disco,
+        rocket: num(p.startBoosters?.rocket, DEFAULT.startBoosters.rocket),
+        bomb: num(p.startBoosters?.bomb, DEFAULT.startBoosters.bomb),
+        disco: num(p.startBoosters?.disco, DEFAULT.startBoosters.disco),
       },
       winStreak: typeof p.winStreak === 'number' ? p.winStreak : 0,
       starChest: typeof p.starChest === 'number' ? p.starChest : 0,
@@ -157,7 +169,21 @@ function structuredCloneProgress(p: GameProgress): GameProgress {
     dailyReward: { ...p.dailyReward },
     startBoosters: { ...p.startBoosters },
     townBuilt: [...p.townBuilt],
+    lives: { ...p.lives },
+    cards: [...p.cards],
+    setsClaimed: [...p.setsClaimed],
   };
+}
+
+/** Adds a reward pack to what the player owns. */
+export function grant(p: GameProgress, pack: RewardPack): GameProgress {
+  const next = { ...p, boosters: { ...p.boosters }, startBoosters: { ...p.startBoosters } };
+  Object.entries(pack).forEach(([item, n]) => {
+    if (item === 'coins') next.coins += n;
+    else if (item in next.boosters) next.boosters[item as BoosterType] += n;
+    else next.startBoosters[item as PowerUpType] += n;
+  });
+  return next;
 }
 
 /** Today's local date as "YYYY-MM-DD", used for daily-reward bookkeeping. */

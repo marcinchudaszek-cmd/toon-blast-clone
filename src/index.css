@@ -83,15 +83,13 @@ body {
 .safe-game {
   padding-top: calc(0.75rem + var(--sa-top));
   padding-right: calc(0.75rem + var(--sa-right));
-  padding-bottom: calc(1.5rem + var(--sa-bottom));
+  padding-bottom: calc(1rem + var(--sa-bottom));
   padding-left: calc(0.75rem + var(--sa-left));
 }
 
-.safe-menu {
-  padding-top: calc(1.5rem + var(--sa-top));
-  padding-right: calc(1.5rem + var(--sa-right));
-  padding-bottom: calc(1.5rem + var(--sa-bottom));
-  padding-left: calc(1.5rem + var(--sa-left));
+.safe-window {
+  padding-top: var(--sa-top);
+  padding-bottom: var(--sa-bottom);
 }
 
 /* Respect the OS "reduce motion" setting: keep the game readable, drop the
@@ -275,3 +273,74 @@ button:active {
 .animate-hint {
   animation: hint-pulse 0.9s ease-in-out infinite;
 }
+
+/* ── 2.0: board effects ── */
+@keyframes beam-h { 0% { transform: scaleX(0); opacity: 1; } 60% { transform: scaleX(1); opacity: 1; } 100% { transform: scaleX(1) scaleY(0.1); opacity: 0; } }
+@keyframes beam-v { 0% { transform: scaleY(0); opacity: 1; } 60% { transform: scaleY(1); opacity: 1; } 100% { transform: scaleY(1) scaleX(0.1); opacity: 0; } }
+.animate-beam-h { animation: beam-h 0.38s ease-out both; }
+.animate-beam-v { animation: beam-v 0.38s ease-out both; }
+@keyframes fly { from { transform: rotate(var(--rot)); } 80% { opacity: 1; } to { transform: translate(var(--dx), var(--dy)) rotate(var(--rot)); opacity: 0; } }
+.animate-fly { animation: fly 0.36s ease-in both; }
+@keyframes boom { 0% { transform: scale(0.1); opacity: 1; } 55% { transform: scale(1); opacity: 0.95; } 100% { transform: scale(1.12); opacity: 0; } }
+.animate-boom { animation: boom 0.38s ease-out both; }
+@keyframes slide-right { from { transform: translateX(calc(-1 * var(--step))); } }
+.animate-slide { animation: slide-right 0.28s ease-in-out; }
+@keyframes bump { 0% { transform: scale(1); } 35% { transform: scale(1.07) rotate(-2deg); } 70% { transform: scale(0.97) rotate(1.5deg); } 100% { transform: none; } }
+.animate-bump { animation: bump 0.3s ease-out; }
+@keyframes bob { 50% { transform: translateY(-6%) rotate(3deg); } }
+.animate-bob { animation: bob 1.4s ease-in-out infinite; }
+@keyframes makes { 50% { transform: scale(1.1); } }
+.animate-makes { animation: makes 1s ease-in-out infinite; }
+@keyframes paired { 0%, 100% { box-shadow: 0 0 6px 2px #ffe066; background: rgba(255,224,102,0.35); } 50% { box-shadow: 0 0 14px 6px #fff3b0; background: rgba(255,255,255,0.6); } }
+.animate-paired { animation: paired 0.8s ease-in-out infinite; }
+@keyframes aim { 50% { box-shadow: 0 0 0 4px #fff3b0, 0 0 26px 6px #ffcf24; } }
+.animate-aim { box-shadow: 0 0 0 4px #ffcf24, 0 0 14px 2px #ffcf24; animation: aim 0.9s ease-in-out infinite; }
+@keyframes pop-in { 0% { transform: scale(0.6); opacity: 0; } 70% { transform: scale(1.05); opacity: 1; } 100% { transform: scale(1); } }
+.animate-pop-in { animation: pop-in 0.28s ease-out both; }
+@keyframes drift { from { transform: translateX(-30%); } to { transform: translateX(130vw); } }
+.animate-drift { animation: drift linear infinite; }
+
+/* ── 2.0: interface ── */
+/* Chunky cream lettering with a dark outline */
+.toon-text {
+  color: #fff6df;
+  -webkit-text-stroke: var(--outline, 4px) var(--ink, #22386b);
+  paint-order: stroke fill;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+.panel {
+  background: linear-gradient(180deg, #3f7de0, #2a56b5);
+  border: 3px solid #ffcf6b;
+  box-shadow: 0 0 0 2px #15306e, 0 5px 0 2px #15306e, inset 0 2px 0 rgba(255,255,255,0.35);
+  border-radius: 18px;
+}
+.panel-hard { background: linear-gradient(180deg, #a04be0, #6a23ad); }
+.panel-superhard { background: linear-gradient(180deg, #e0455a, #9c1a36); }
+.field {
+  background: #fff1d6;
+  color: #5a3a1c;
+  border-radius: 12px;
+  box-shadow: inset 0 2px 3px rgba(120,70,20,0.4);
+}
+.btn {
+  border-radius: 18px;
+  font-weight: 700;
+  color: #fff;
+  box-shadow: inset 0 3px 0 rgba(255,255,255,0.45), inset 0 -5px 0 rgba(0,0,0,0.18), 0 4px 0 var(--edge), 0 7px 9px rgba(0,0,0,0.3);
+  background: var(--face);
+  --ink: var(--edge);
+  --outline: 4px;
+  transition: filter 0.15s;
+}
+.btn:active { transform: translateY(3px); filter: brightness(1.08); }
+.btn:disabled { filter: grayscale(0.85) brightness(0.9); }
+.btn-green { --face: linear-gradient(180deg, #8fe04a, #45ad22); --edge: #25690f; }
+.btn-blue { --face: linear-gradient(180deg, #6cc4ff, #2b83e0); --edge: #134a8f; }
+.btn-red { --face: linear-gradient(180deg, #ff8177, #df342f); --edge: #8a1212; }
+.btn-gold { --face: linear-gradient(180deg, #ffe15c, #f7a81b); --edge: #95570a; }
+.bar { background: #6b3a12; border-radius: 99px; box-shadow: inset 0 2px 3px rgba(0,0,0,0.5); overflow: hidden; }
+.bar > i { display: block; height: 100%; border-radius: 99px; background: linear-gradient(180deg, #b6f265, #46b01f); transition: width 0.5s; }
+
+@media (prefers-reduced-motion: no-preference) { .btn-call { animation: call 1.8s ease-in-out infinite; } }
+@keyframes call { 50% { transform: scale(1.035); } }

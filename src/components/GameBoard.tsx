@@ -1,154 +1,163 @@
-import React, { useMemo, useState } from 'react';
-import { Cell, CellType, Shot } from '../game/types';
+import React, { useEffect, useMemo, useState } from 'react';
+import { BoosterType, Cell, CellType, Fx, Shot } from '../game/types';
 import { GameCell } from './GameCell';
 import { RocketIcon } from './icons/PowerUpIcons';
 import { SHOT_FLIGHT_MS } from '../game/useGame';
-import { findGroup, getPowerUpForGroup, DUCK_WATER_ROWS } from '../game/logic';
+import { findGroup, getPowerUpForGroup, isPowerUp, powerUpCluster, waterLine } from '../game/logic';
 
 interface GameBoardProps {
   board: Cell[][];
   onCellClick: (row: number, col: number) => void;
-  animating?: boolean;
   /** Cells to pulse as a hint after the player has been idle ("r,c" keys). */
   hintCells?: Set<string>;
   /** Firework missiles to fly over the board during this move. */
-  shots?: Shot[];
+  shots: Shot[];
+  /** Power-up beams and blasts of this move. */
+  fx: Fx[];
+  /** Booster waiting to be aimed: the cells it can land on light up. */
+  aiming: BoosterType | null;
 }
 
-const GAP = 4;
-const CELL_MAX = 50;
-const CELL_MIN = 26;
+const GAP = 2;
+const CELL_MAX = 54;
+const CELL_MIN = 24;
+const FRAME = 7;
+/** Height taken by the panels above and the booster bar below. */
+const CHROME = 290;
 
-function calcCellSize(rows: number, cols: number): number {
-  // Available width: viewport (capped at 448px = max-w-md) minus outer padding (p-3 = 12px × 2)
-  // minus board inner padding (p-2 = 8px × 2)
-  const vw = Math.min(window.innerWidth, 448);
-  const availW = vw - 24 - 16;
-  const byWidth = Math.floor((availW - (cols - 1) * GAP) / cols);
-
-  // Available height: viewport minus fixed UI overhead
-  // (header ~60px + boosters ~64px + targets ~80px + moves bar ~64px + misc padding ~60px = ~328px)
-  const availH = window.innerHeight - 328;
-  const byHeight = Math.floor((availH - (rows - 1) * GAP) / rows);
-
-  return Math.max(CELL_MIN, Math.min(CELL_MAX, byWidth, byHeight));
+function cellSizeFor(rows: number, cols: number): number {
+  const availW = Math.min(window.innerWidth, 480) - 2 * FRAME - 14;
+  const availH = window.innerHeight - CHROME;
+  return Math.max(CELL_MIN, Math.min(CELL_MAX,
+    Math.floor((availW - (cols - 1) * GAP) / cols), Math.floor((availH - (rows - 1) * GAP) / rows)));
 }
 
-export const GameBoard: React.FC<GameBoardProps> = ({ board, onCellClick, animating = false, hintCells, shots = [] }) => {
-  const [hoveredGroup, setHoveredGroup] = useState<Set<string>>(new Set());
+const Effect: React.FC<{ fx: Fx; size: number; step: number; width: number; height: number }> = ({ fx, size, step, width, height }) => {
+  const x = fx.col * step + size / 2;
+  const y = fx.row * step + size / 2;
+  if (fx.kind === 'h' || fx.kind === 'v') {
+    const across = fx.kind === 'h';
+    return (
+      <>
+        <div
+          className={across ? 'animate-beam-h' : 'animate-beam-v'}
+          style={{
+            position: 'absolute', transformOrigin: across ? `${x}px 50%` : `50% ${y}px`,
+            ...(across ? { left: 0, width, top: y - size * 0.3, height: size * 0.6 } : { top: 0, height, left: x - size * 0.3, width: size * 0.6 }),
+            background: `linear-gradient(${across ? 180 : 90}deg, transparent, #ffd84d 25%, #fff 50%, #ffd84d 75%, transparent)`,
+          }}
+        />
+        {[-1, 1].map(way => (
+          <div
+            key={way} className="absolute animate-fly"
+            style={{
+              left: x - size / 2, top: y - size / 2,
+              '--dx': across ? `${way * width}px` : '0px', '--dy': across ? '0px' : `${way * height}px`,
+              '--rot': `${across ? way * 90 : way < 0 ? 0 : 180}deg`,
+            } as React.CSSProperties}
+          >
+            <RocketIcon size={size} />
+          </div>
+        ))}
+      </>
+    );
+  }
+  const d = fx.kind === 'disco' ? size * 3 : step * (fx.size ?? 3);
+  return (
+    <div
+      className="absolute rounded-full animate-boom"
+      style={{
+        left: x - d / 2, top: y - d / 2, width: d, height: d,
+        background: fx.kind === 'disco'
+          ? 'conic-gradient(#ff8a80,#ffc91f,#a5ec6f,#7cc9ff,#dba3ff,#ff8a80)'
+          : 'radial-gradient(circle, #fff 15%, #ffe066 38%, #ff8a1f 62%, rgba(240,68,62,0) 72%)',
+      }}
+    />
+  );
+};
 
+export const GameBoard: React.FC<GameBoardProps> = ({ board, onCellClick, hintCells, shots, fx, aiming }) => {
   const rows = board.length;
-  const cols = board[0]?.length ?? 0;
+  const cols = board[0].length;
 
-  // Which power-up each block's group would make, drawn on the blocks themselves
-  const makes = useMemo(() => {
-    const out = new Map<string, CellType>();
+  const [, redraw] = useState(0);
+  useEffect(() => {
+    const onResize = () => redraw(n => n + 1);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  // Which power-up each block's group would make, and which power-ups touch
+  const { makes, paired } = useMemo(() => {
+    const makes = new Map<string, CellType>();
+    const paired = new Set<string>();
     const seen = new Set<string>();
     board.forEach((row, r) => row.forEach((cell, c) => {
+      if (isPowerUp(cell.type) && powerUpCluster(board, r, c).length > 1) paired.add(`${r},${c}`);
       if (cell.type !== 'normal' || seen.has(`${r},${c}`)) return;
       const group = findGroup(board, r, c);
       const type = getPowerUpForGroup(group.length);
       group.forEach(([gr, gc]) => {
         seen.add(`${gr},${gc}`);
-        if (type !== 'normal') out.set(`${gr},${gc}`, type);
+        if (type !== 'normal') makes.set(`${gr},${gc}`, type);
       });
     }));
-    return out;
+    return { makes, paired };
   }, [board]);
 
-  const CELL_SIZE = calcCellSize(rows, cols);
+  const size = cellSizeFor(rows, cols);
+  const step = size + GAP;
+  const width = cols * step - GAP;
+  const height = rows * step - GAP;
+  const water = board.some(row => row.some(c => c.type === 'duck')) ? waterLine(board) : null;
 
-  const boardWidth = cols * CELL_SIZE + (cols - 1) * GAP;
-  const boardHeight = rows * CELL_SIZE + (rows - 1) * GAP;
-
-  const handleMouseEnter = (r: number, c: number) => {
-    if (animating) return;
-    const cell = board[r]?.[c];
-    if (!cell || !cell.color || cell.type !== 'normal') {
-      setHoveredGroup(new Set());
-      return;
-    }
-    const group = findGroup(board, r, c);
-    if (group.length >= 2) {
-      setHoveredGroup(new Set(group.map(([gr, gc]) => `${gr},${gc}`)));
-    } else {
-      setHoveredGroup(new Set());
-    }
-  };
-
-  const handleMouseLeave = () => {
-    setHoveredGroup(new Set());
-  };
+  const tiles = board.flatMap((row, r) => row.flatMap((cell, c) => (cell.type === 'hole' ? [] : [[r, c] as const])));
+  /** One layer of squares under the cells; stacked, they outline any board shape. */
+  const layer = (grow: number, background: string, shadow?: string) => tiles.map(([r, c]) => (
+    <div key={`${r},${c}`} className="absolute" style={{
+      left: c * step - grow, top: r * step - grow, width: size + 2 * grow, height: size + 2 * grow,
+      borderRadius: grow > GAP ? grow + 3 : 3, background, boxShadow: shadow,
+    }} />
+  ));
 
   return (
-    <div
-      className="relative rounded-2xl p-2"
-      style={{
-        width: boardWidth + 16,
-        height: boardHeight + 16,
-        background: 'linear-gradient(to bottom, rgba(10, 30, 80, 0.7), rgba(5, 15, 50, 0.8))',
-        boxShadow: '0 20px 60px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.1)',
-        border: '1px solid rgba(255,255,255,0.1)',
-      }}
-    >
-      {/* Water where ducks get rescued — only on boards that have ducks */}
-      {board.some(row => row.some(c => c.type === 'duck')) && (
-        <div
-          className="absolute left-0 right-0 bottom-0 rounded-b-2xl pointer-events-none"
-          style={{
-            height: DUCK_WATER_ROWS * (CELL_SIZE + GAP) + 8,
-            background: 'linear-gradient(to bottom, rgba(56,189,248,0.15), rgba(14,165,233,0.45))',
-            borderTop: '2px dashed rgba(125,211,252,0.7)',
-          }}
-        />
-      )}
+    <div className="relative" style={{ width, height, margin: FRAME }}>
+      <div className="absolute inset-0" style={{ filter: 'drop-shadow(0 6px 5px rgba(0,0,0,0.45))' }}>{layer(FRAME, '#c98a4b')}</div>
+      {layer(FRAME - 2, '#ffedc9')}
+      {layer(GAP, '#1b2f63')}
+      {water && tiles.filter(([r, c]) => r >= water[c]).map(([r, c]) => (
+        <div key={`w${r},${c}`} className="absolute" style={{ left: c * step - GAP, top: r * step - GAP, width: step + GAP, height: step + GAP, background: r === water[c] ? 'linear-gradient(#bdf1ff 0 8%, #2ea3e0 9%)' : '#2492d0' }} />
+      ))}
 
-      {/* Background grid */}
-      <div
-        className="absolute inset-0 rounded-xl opacity-20"
-        style={{
-          backgroundImage: 'linear-gradient(rgba(255,255,255,0.1) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.1) 1px, transparent 1px)',
-          backgroundSize: `${CELL_SIZE + GAP}px ${CELL_SIZE + GAP}px`,
-          backgroundPosition: '8px 8px',
-        }}
-      />
-
-      <div
-        className="relative"
-        style={{
-          display: 'grid',
-          gridTemplateColumns: `repeat(${cols}, ${CELL_SIZE}px)`,
-          gridTemplateRows: `repeat(${rows}, ${CELL_SIZE}px)`,
-          gap: GAP,
-        }}
-      >
-        {board.map((row, r) =>
-          row.map((cell, c) => {
-            const key = `${r},${c}`;
-            const isInGroup = hoveredGroup.has(key);
-            return (
-              <div
-                key={cell.id}
-                data-cell={key}
-                className={`transition-all duration-100 ${isInGroup ? 'brightness-125 scale-105' : ''} ${hintCells?.has(key) ? 'animate-hint' : ''}`}
-                onMouseEnter={() => handleMouseEnter(r, c)}
-                onMouseLeave={handleMouseLeave}
-              >
-                <GameCell
-                  cell={cell}
-                  size={CELL_SIZE}
-                  makes={makes.get(key)}
-                  onClick={() => !animating && onCellClick(r, c)}
-                />
-              </div>
-            );
-          })
-        )}
+      {/* Clipped, so blocks come in from the edge of the board rather than over the panels */}
+      <div className="absolute overflow-hidden" style={{ left: -3, right: -3, top: -3, bottom: -3 }}>
+        {board.map((row, r) => row.map((cell, c) => {
+          if (cell.type === 'hole') return null;
+          const key = `${r},${c}`;
+          return (
+            <div
+              key={cell.id}
+              data-cell={key}
+              className={`absolute cursor-pointer ${hintCells?.has(key) ? 'animate-hint' : ''}`}
+              style={{ left: c * step + 3, top: r * step + 3, width: size, height: size, zIndex: cell.type === 'fridge' || cell.type === 'rack' ? 1 : undefined }}
+              onClick={() => onCellClick(r, c)}
+            >
+              <GameCell
+                cell={cell} size={size} step={step} makes={makes.get(key)} paired={paired.has(key)}
+                bottles={cell.type === 'rack' && cell.part === 0 ? [cell, board[r][c + 1], board[r + 1][c], board[r + 1][c + 1]].map(x => x.want) : undefined}
+              />
+            </div>
+          );
+        }))}
       </div>
 
-      {/* Firework missiles, drawn over the grid (8 = board padding) */}
+      {aiming && <div className="absolute pointer-events-none rounded-xl animate-aim" style={{ inset: -FRAME - 3 }} />}
+
+      <div className="absolute inset-0 z-20 pointer-events-none">
+        {fx.slice(0, 40).map((f, i) => <Effect key={`${f.kind}${f.row},${f.col},${i}`} fx={f} size={size} step={step} width={width} height={height} />)}
+      </div>
+
       {shots.map(({ from, to }, i) => {
-        const step = CELL_SIZE + GAP;
         const dx = (to[1] - from[1]) * step;
         const dy = (to[0] - from[0]) * step;
         return (
@@ -156,17 +165,12 @@ export const GameBoard: React.FC<GameBoardProps> = ({ board, onCellClick, animat
             key={`${from}-${to}`}
             className="absolute z-30 pointer-events-none animate-shot"
             style={{
-              left: 8 + from[1] * step,
-              top: 8 + from[0] * step,
-              width: CELL_SIZE,
-              height: CELL_SIZE,
+              left: from[1] * step, top: from[0] * step, width: size, height: size,
               animationDuration: `${SHOT_FLIGHT_MS - (i % 3) * 50}ms`,
-              '--dx': `${dx}px`,
-              '--dy': `${dy}px`,
-              '--rot': `${Math.atan2(dy, dx) * 180 / Math.PI + 90}deg`,
+              '--dx': `${dx}px`, '--dy': `${dy}px`, '--rot': `${Math.atan2(dy, dx) * 180 / Math.PI + 90}deg`,
             } as React.CSSProperties}
           >
-            <RocketIcon size={CELL_SIZE * 0.8} />
+            <RocketIcon size={size * 0.8} />
           </div>
         );
       })}
