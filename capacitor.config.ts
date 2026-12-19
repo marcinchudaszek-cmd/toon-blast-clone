@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.toonblast.game',
-  appName: 'ToonBlast',
+  appName: 'Beagle Blast',
   webDir: 'dist',
   android: {
     // Painted behind the WebView before the first frame lands. Kept in sync

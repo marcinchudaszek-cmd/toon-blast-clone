@@ -1,6 +1,6 @@
 {
-  "name": "ToonBlast",
-  "short_name": "ToonBlast",
+  "name": "Beagle Blast",
+  "short_name": "Beagle Blast",
   "description": "Kolorowa gra logiczna: stukaj grupy klocków i wykonuj cele poziomów",
   "start_url": "./",
   "display": "standalone",

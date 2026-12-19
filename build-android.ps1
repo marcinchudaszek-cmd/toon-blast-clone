@@ -1,4 +1,4 @@
-# ToonBlast — Android APK builder
+# Beagle Blast — Android APK builder
 # Run: Right-click -> "Run with PowerShell"  (or: powershell -File build-android.ps1)
 
 $ErrorActionPreference = "Stop"
@@ -8,7 +8,7 @@ $JAVA_HOME    = (Get-ChildItem "C:\Program Files\Eclipse Adoptium" -Directory -F
 $ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
 
 Write-Host ""
-Write-Host "=== ToonBlast - building for Android ===" -ForegroundColor Cyan
+Write-Host "=== Beagle Blast - building for Android ===" -ForegroundColor Cyan
 
 # 1. Web build (Capacitor mode - no singlefile, relative base path)
 Write-Host ""
@@ -34,7 +34,7 @@ if ($LASTEXITCODE -ne 0) { throw "Gradle build failed" }
 
 # Copy APK to project root for easy access
 $apkSrc  = "$ProjectRoot\android\app\build\outputs\apk\debug\app-debug.apk"
-$apkDest = "$ProjectRoot\ToonBlast.apk"
+$apkDest = "$ProjectRoot\BeagleBlast.apk"
 Copy-Item $apkSrc $apkDest -Force
 
 $sizeMB = [math]::Round((Get-Item $apkDest).Length / 1MB, 1)

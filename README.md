@@ -1,4 +1,4 @@
-# ToonBlast
+# Beagle Blast
 
 Kolorowa gra logiczna typu *blast* (klikasz grupy stykających się klocków w tym
 samym kolorze) na 240 poziomów. React + TypeScript + Vite + Tailwind, pakowana
